@@ -22,7 +22,9 @@ poorly: Windows notifications, an unread count on the icon, start with Windows, 
 - **Unread badge**, Thunderbird-style, on the taskbar icon and on the tray icon, so the count stays
   in sight when the window is in the tray (it is also in the tray icon's tooltip).
 - **The mail window remembers** its size, position, maximised state and zoom.
-- **Tray icon**: left-click opens the mail, right-click opens the menu (open, settings, quit). Closing a window does not quit the application.
+- **Tray icon**: left-click opens the mail, right-click opens the menu: open, new message, check for new
+  mail, pause the notifications for an hour (the badge keeps counting), settings, quit. Closing a
+  window does not quit the application.
 - **Menu bar on Alt**: a bare press of `Alt` shows or hides the bar, as in Thunderbird. It closes
   again after each choice.
   - *File*: new message, sync now, print, close window, quit.
@@ -245,6 +247,7 @@ The graphical interface (windows, tray, menu bar) is not tested automatically: c
 | `src-tauri/src/links.rs` | Where a link or a navigation of the mail window goes |
 | `src-tauri/src/certs.rs` | Self-signed certificate, accepted for the server only |
 | `src-tauri/src/zoom.rs` | Remembered zoom of the mail window |
+| `src-tauri/src/tray.rs` | Tray menu and notification pause |
 | `src-tauri/src/badge.rs` | Drawing of the unread badge (taskbar and tray) |
 | `src-tauri/src/altkey.rs` | Alt key detection inside the mail window |
 | `src-tauri/src/*_tests.rs` | Tests (translations, JMAP client against a mock server) |

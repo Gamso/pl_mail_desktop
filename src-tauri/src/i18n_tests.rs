@@ -3,6 +3,10 @@ use crate::i18n::{Lang, fill, tr};
 /// Every key the code asks for. Keep in step with the `match` in `tr`.
 const KEYS: &[&str] = &[
     "tray.open",
+    "tray.new",
+    "tray.check",
+    "tray.pause",
+    "tray.resume",
     "tray.settings",
     "tray.quit",
     "menu.tools",

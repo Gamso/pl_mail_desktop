@@ -68,6 +68,42 @@ pub fn tr(lang: Lang, key: &str) -> &'static str {
                 "Open the mail chest",
             ],
         ),
+        "tray.new" => pick(
+            lang,
+            [
+                "New message",
+                "Neue Nachricht",
+                "Nouveau message",
+                "New bottle",
+            ],
+        ),
+        "tray.check" => pick(
+            lang,
+            [
+                "Check for new mail now",
+                "Jetzt nach neuen Mails sehen",
+                "Relever le courrier maintenant",
+                "Scan the horizon",
+            ],
+        ),
+        "tray.pause" => pick(
+            lang,
+            [
+                "Pause notifications for 1 hour",
+                "Benachrichtigungen 1 Stunde pausieren",
+                "Suspendre les notifications 1 h",
+                "Hush the parrot for 1 hour",
+            ],
+        ),
+        "tray.resume" => pick(
+            lang,
+            [
+                "Resume notifications (paused until {time})",
+                "Benachrichtigungen fortsetzen (pausiert bis {time})",
+                "Reprendre les notifications (suspendues jusqu'à {time})",
+                "Wake the parrot (asleep till {time})",
+            ],
+        ),
         "tray.settings" => pick(
             lang,
             [
