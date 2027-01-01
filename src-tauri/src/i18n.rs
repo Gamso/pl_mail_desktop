@@ -275,6 +275,51 @@ pub fn tr(lang: Lang, key: &str) -> &'static str {
                 "Connection refused, or the server be asleep.",
             ],
         ),
+        "err.cert_expired" => pick(
+            lang,
+            [
+                "The server's certificate has expired. Renew it on the server.",
+                "Das Zertifikat des Servers ist abgelaufen. Erneuere es auf dem Server.",
+                "Le certificat du serveur a expiré. Renouvelez-le sur le serveur.",
+                "The server's certificate has expired. Get it a fresh one in port.",
+            ],
+        ),
+        "err.cert_untrusted" => pick(
+            lang,
+            [
+                "The server's certificate is not trusted: it is self-signed or comes from an unknown authority.",
+                "Dem Zertifikat des Servers wird nicht vertraut: Es ist selbstsigniert oder stammt von einer unbekannten Stelle.",
+                "Le certificat du serveur n'est pas reconnu : il est auto-signé ou vient d'une autorité inconnue.",
+                "The server's certificate be not trusted: home-forged, or from an unknown port.",
+            ],
+        ),
+        "err.cert_name" => pick(
+            lang,
+            [
+                "The server's certificate was made for another address.",
+                "Das Zertifikat des Servers wurde für eine andere Adresse ausgestellt.",
+                "Le certificat du serveur a été émis pour une autre adresse.",
+                "The server's certificate belongs to another ship.",
+            ],
+        ),
+        "err.cert" => pick(
+            lang,
+            [
+                "The server's certificate is refused: {e}",
+                "Das Zertifikat des Servers wird abgelehnt: {e}",
+                "Le certificat du serveur est refusé : {e}",
+                "The server's certificate be refused: {e}",
+            ],
+        ),
+        "err.dns" => pick(
+            lang,
+            [
+                "This address cannot be found. Check its spelling and your connection.",
+                "Diese Adresse wurde nicht gefunden. Prüfe die Schreibweise und deine Verbindung.",
+                "Adresse introuvable. Vérifiez son orthographe et votre connexion.",
+                "No such port on the charts. Check the spelling and yer connection.",
+            ],
+        ),
         "err.scheme" => pick(
             lang,
             [

@@ -5,7 +5,7 @@ use tokio::{
 };
 
 use crate::i18n::Lang;
-use crate::jmap::{AccountCursor, Client, MailAccount, merge_cursors, probe};
+use crate::jmap::{AccountCursor, Cause, Client, MailAccount, merge_cursors, probe};
 
 type Answer = fn(&str, &str, &str, &str) -> (u16, String);
 
@@ -369,4 +369,66 @@ fn an_unauthorized_error_is_recognised() {
     let error = crate::i18n::tr(Lang::Fr, "err.unauthorized");
     assert!(crate::jmap::is_unauthorized(Lang::Fr, error));
     assert!(!crate::jmap::is_unauthorized(Lang::Fr, "HTTP 500"));
+}
+
+/// The chain reqwest builds: an io::Error around the TLS error.
+fn refused_certificate(error: rustls::CertificateError) -> Cause {
+    let tls = rustls::Error::InvalidCertificate(error);
+    Cause::of(&std::io::Error::other(std::io::Error::other(tls)))
+}
+
+#[test]
+fn a_refused_certificate_is_told_from_a_server_that_is_down() {
+    use rustls::CertificateError as Bad;
+    assert_eq!(refused_certificate(Bad::Expired), Cause::CertificateExpired);
+    assert_eq!(
+        refused_certificate(Bad::UnknownIssuer),
+        Cause::CertificateUntrusted
+    );
+    assert_eq!(
+        refused_certificate(Bad::NotValidForName),
+        Cause::CertificateWrongName
+    );
+    let other = refused_certificate(Bad::Revoked);
+    assert!(other.is_certificate());
+    assert!(!Cause::Refused.is_certificate());
+}
+
+#[test]
+fn certificate_errors_are_recognised_by_the_settings_page() {
+    // src/main.ts looks for this word to open the advanced settings and choose its advice.
+    for lang in [Lang::En, Lang::De, Lang::Fr, Lang::Pi] {
+        for cause in [
+            Cause::CertificateExpired,
+            Cause::CertificateUntrusted,
+            Cause::CertificateWrongName,
+            Cause::Certificate("x".into()),
+        ] {
+            let text = cause.text(lang).to_lowercase();
+            assert!(
+                text.contains("certificat") || text.contains("zertifikat"),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_cause_of_a_failed_request_is_reported() {
+    let unknown = probe("http://no-such-host.invalid", false, Lang::En).await;
+    assert_eq!(unknown, Err(Cause::UnknownHost.text(Lang::En)));
+    // A port that was just freed: nobody is listening.
+    let port = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let closed = format!("http://127.0.0.1:{port}");
+    assert_eq!(
+        probe(&closed, false, Lang::En).await,
+        Err(Cause::Refused.text(Lang::En))
+    );
+    let error = client(&closed).session().await.err().unwrap();
+    assert!(error.ends_with(&Cause::Refused.text(Lang::En)), "{error}");
 }
