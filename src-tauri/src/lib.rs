@@ -648,22 +648,7 @@ async fn save_settings(
         };
     }
 
-    #[cfg(windows)]
-    {
-        // As for autostart: a development build leaves the installed application's registration alone.
-        let registered = if cfg!(debug_assertions) {
-            Ok(())
-        } else if settings.handle_mailto {
-            std::env::current_exe().and_then(|exe| {
-                default_app::register(&exe, APP_NAME, "Opens mailto: links in your pl_mail inbox")
-            })
-        } else {
-            default_app::unregister()
-        };
-        if let Err(e) = registered {
-            log::warn!("mailto registration failed: {e}");
-        }
-    }
+    offer_for_mailto(settings.handle_mailto);
 
     // The mail window may point at the old address or certificate rules.
     if let Some(w) = app.get_webview_window("web") {
@@ -675,6 +660,28 @@ async fn save_settings(
     open_mail(&app);
     Ok(())
 }
+
+/// Lists the application among Windows' mail apps, or takes it off the list. As for autostart, a
+/// development build leaves the installed application's registration alone.
+#[cfg(windows)]
+fn offer_for_mailto(offer: bool) {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let done = if offer {
+        std::env::current_exe().and_then(|exe| {
+            default_app::register(&exe, APP_NAME, "Opens mailto: links in your pl_mail inbox")
+        })
+    } else {
+        default_app::unregister()
+    };
+    if let Err(e) = done {
+        log::warn!("mailto registration failed: {e}");
+    }
+}
+
+#[cfg(not(windows))]
+fn offer_for_mailto(_offer: bool) {}
 
 #[tauri::command]
 fn check_now(app: AppHandle) {
@@ -1310,6 +1317,12 @@ pub fn run() {
                 .build(app)?;
 
             updates::spawn_auto_check(&handle);
+
+            // Uninstalling takes the application off Windows' list of mail apps: put it back after
+            // a reinstall, when the setting still asks for it.
+            if load_settings(&handle).handle_mailto {
+                offer_for_mailto(true);
+            }
 
             // Installing a new version by hand through the "uninstall first" path deletes Windows'
             // autostart entry. Put it back when the setting says the application should start with
