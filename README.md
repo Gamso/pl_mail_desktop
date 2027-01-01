@@ -50,9 +50,8 @@ poorly: Windows notifications, an unread count on the icon, start with Windows, 
   settings, then restarts; you can also skip a version.
 - **`mailto:` links** (optional): once enabled in the settings, the application is offered to
   Windows as a mail app. Choose it once in *Settings → Apps → Default apps*, and a click on a
-  `mailto:` link anywhere opens a new message in pl_mail. pl_mail only reads the recipient for now
-  (`/compose/new?to=…`); the subject and body are passed along and will be used as soon as the
-  server reads them.
+  `mailto:` link anywhere opens a new message in pl_mail, with its recipients, subject and text. An
+  older pl_mail, which does not read `/compose/new?mailto=…` yet, fills in the first recipient only.
 
 ## Requirements
 
@@ -142,7 +141,6 @@ Credential Manager entry.
 
 - Windows only.
 - No offline mode: the mail window is the web UI.
-- A `mailto:` link fills in the recipient only: pl_mail does not read the subject, body, Cc or Bcc yet.
 - If the server becomes unreachable while the mail window is already open, the browser's own error
   page is shown.
 - In the tray, new mail is detected by polling: up to a minute of delay (the check frequency).

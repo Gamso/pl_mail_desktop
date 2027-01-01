@@ -1,78 +1,96 @@
 //! `mailto:` links: turns one into the pl_mail address that opens a composer.
 //!
 //! pl_mail's `/compose/new` is sent to the mailbox, which opens the composer in its dock, so a
-//! plain navigation is enough. Today it reads only `to`; `cc`, `bcc`, `subject` and `body` are
-//! passed along as well so that they start working the day the server learns them.
+//! plain navigation is enough. It reads the whole link from `mailto`: recipients, subject and
+//! body. `to` is for the servers that do not know `mailto` yet, and ignored by the others.
 
-use percent_encoding::percent_decode_str;
-use tauri::Url;
+use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 const SUBJECT_MAX: usize = 255;
 const BODY_MAX: usize = 1500;
+/// Longest address we ask for: web servers commonly refuse a request line over 8 KB, and a link
+/// is encoded twice on its way there.
+const PATH_MAX: usize = 7000;
 
 /// The first argument of a launch that is a `mailto:` link, if any.
 pub fn from_args(args: &[String]) -> Option<String> {
     args.iter().find_map(|a| compose_path(a))
 }
 
-/// `/compose/new?to=…` for a `mailto:` link, or `None` when it is not a usable one.
+/// `/compose/new?mailto=…` for a `mailto:` link, or `None` when it is not a usable one.
 pub fn compose_path(link: &str) -> Option<String> {
     let link = link.trim();
-    // The scheme is case-insensitive (`MAILTO:` is valid); normalise it before parsing.
+    // The scheme is case-insensitive: `MAILTO:` is valid.
     if !link.get(..7)?.eq_ignore_ascii_case("mailto:") {
         return None;
     }
-    let url = Url::parse(&format!("mailto:{}", &link[7..])).ok()?;
+    let (path, query) = link[7..].split_once('?').unwrap_or((&link[7..], ""));
 
     // Recipients sit in the path, percent-encoded and comma-separated; `?to=` adds more.
-    let mut recipients: Vec<String> = Vec::new();
-    let path = percent_decode_str(url.path()).decode_utf8().ok()?;
-    recipients.extend(path.split(',').map(|a| a.trim().to_string()));
-    let (mut cc, mut bcc, mut subject, mut body) = (Vec::new(), Vec::new(), None, None);
-    for (key, value) in url.query_pairs() {
-        match key.to_ascii_lowercase().as_str() {
-            "to" => recipients.extend(value.split(',').map(|a| a.trim().to_string())),
-            "cc" => cc.extend(value.split(',').map(|a| a.trim().to_string())),
-            "bcc" => bcc.extend(value.split(',').map(|a| a.trim().to_string())),
-            "subject" => subject = Some(value.chars().take(SUBJECT_MAX).collect::<String>()),
-            "body" => body = Some(value.chars().take(BODY_MAX).collect::<String>()),
+    let mut to = addresses(path);
+    let (mut cc, mut bcc, mut subject, mut body) = (vec![], vec![], String::new(), String::new());
+    for field in query.split('&') {
+        let (name, value) = field.split_once('=').unwrap_or((field, ""));
+        match decode(name).to_ascii_lowercase().as_str() {
+            "to" => to.extend(addresses(value)),
+            "cc" => cc.extend(addresses(value)),
+            "bcc" => bcc.extend(addresses(value)),
+            "subject" => subject = decode(value).chars().take(SUBJECT_MAX).collect(),
+            "body" => body = decode(value).chars().take(BODY_MAX).collect(),
             _ => {}
         }
     }
-    recipients.retain(|a| looks_like_address(a));
-    cc.retain(|a| looks_like_address(a));
-    bcc.retain(|a| looks_like_address(a));
-
-    let mut out = Url::parse("http://localhost/compose/new").ok()?;
+    if [&to, &cc, &bcc].iter().all(|list| list.is_empty()) && subject.is_empty() && body.is_empty()
     {
-        let mut pairs = out.query_pairs_mut();
-        let mut recipients = recipients.into_iter();
-        // pl_mail takes a single address in `to`: the first one. The rest go to `cc` so
-        // nobody is dropped once the server reads it.
-        if let Some(first) = recipients.next() {
-            pairs.append_pair("to", &first);
-        }
-        cc.extend(recipients);
-        if !cc.is_empty() {
-            pairs.append_pair("cc", &cc.join(","));
-        }
-        if !bcc.is_empty() {
-            pairs.append_pair("bcc", &bcc.join(","));
-        }
-        if let Some(subject) = subject.filter(|s| !s.is_empty()) {
-            pairs.append_pair("subject", &subject);
-        }
-        if let Some(body) = body.filter(|s| !s.is_empty()) {
-            pairs.append_pair("body", &body);
-        }
+        return Some("/compose/new".to_string());
     }
-    // No `?` when nothing was added: an empty composer is plain `/compose/new`.
-    let query = out
-        .query()
-        .filter(|q| !q.is_empty())
-        .map(|q| format!("?{q}"))
+    loop {
+        let path = build(&to, &cc, &bcc, &subject, &body);
+        if path.len() <= PATH_MAX || body.is_empty() {
+            return Some(path);
+        }
+        // Too long once encoded: a shorter body beats a composer that does not open.
+        body = body.chars().take(body.chars().count() * 3 / 4).collect();
+    }
+}
+
+/// The link written again from what was understood of it, and nothing else.
+fn build(to: &[String], cc: &[String], bcc: &[String], subject: &str, body: &str) -> String {
+    let encode = |text: &str| utf8_percent_encode(text, NON_ALPHANUMERIC).to_string();
+    let list = |all: &[String]| all.iter().map(|a| encode(a)).collect::<Vec<_>>().join(",");
+    let fields: Vec<String> = [
+        ("cc", list(cc)),
+        ("bcc", list(bcc)),
+        ("subject", encode(subject)),
+        ("body", encode(body)),
+    ]
+    .into_iter()
+    .filter(|(_, value)| !value.is_empty())
+    .map(|(name, value)| format!("{name}={value}"))
+    .collect();
+    let mut link = format!("mailto:{}", list(to));
+    if !fields.is_empty() {
+        link = format!("{link}?{}", fields.join("&"));
+    }
+    let first = to
+        .first()
+        .map(|a| format!("&to={}", encode(a)))
         .unwrap_or_default();
-    Some(format!("{}{query}", out.path()))
+    format!("/compose/new?mailto={}{first}", encode(&link))
+}
+
+/// Percent-decoding only: in a `mailto:` link a `+` is a plus sign, not a space (RFC 6068).
+fn decode(text: &str) -> String {
+    percent_decode_str(text).decode_utf8_lossy().into_owned()
+}
+
+/// The usable addresses of a comma-separated list. An encoded comma belongs to an address, so the
+/// list is cut before it is decoded.
+fn addresses(list: &str) -> Vec<String> {
+    list.split(',')
+        .map(|a| decode(a).trim().to_string())
+        .filter(|a| looks_like_address(a))
+        .collect()
 }
 
 /// Not full validation (the server does that): just enough to keep a link from putting anything
