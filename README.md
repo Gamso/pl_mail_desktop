@@ -19,6 +19,8 @@ poorly: Windows notifications, an unread count on the icon, start with Windows, 
   message it is about (or the inbox, for a grouped notification). Each notification names the
   account that received the mail, the subject and the sender, and has **Reply**, **Mark read** and **Delete**
   buttons (delete moves the message to the Trash, as in pl_mail).
+  Only the tabs and labels switched on in pl_mail (*Settings → Notifications*) notify: the Primary
+  tab, unless you changed it. With an older pl_mail, the whole inbox does.
 - **Unread badge**, Thunderbird-style, on the taskbar icon and on the tray icon, so the count stays
   in sight when the window is in the tray (it is also in the tray icon's tooltip).
 - **The mail window remembers** its size, position, maximised state and zoom.

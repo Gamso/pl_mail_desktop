@@ -21,6 +21,9 @@ Windows, icône dans la barre système.
   Chaque notification indique le compte qui a reçu le mail, l'objet et l'expéditeur, avec des boutons
   **Répondre**, **Marquer lu** et **Supprimer** (supprimer déplace le message vers la corbeille, comme dans
   pl_mail).
+  Seuls les onglets et libellés activés dans pl_mail (*Paramètres → Notifications*) notifient :
+  l'onglet Principal, sauf si vous l'avez changé. Avec un pl_mail plus ancien, toute la boîte de
+  réception notifie.
 - **Pastille de non-lus** façon Thunderbird, sur l'icône de la barre des tâches et sur celle de la
   barre système, pour que le nombre reste visible quand la fenêtre y est rangée (il figure aussi dans
   l'infobulle de l'icône de la barre système).

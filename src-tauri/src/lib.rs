@@ -18,6 +18,9 @@ mod mailto;
 #[cfg(test)]
 mod mailto_tests;
 mod push;
+mod scopes;
+#[cfg(test)]
+mod scopes_tests;
 mod startup;
 #[cfg(test)]
 mod startup_tests;
