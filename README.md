@@ -36,7 +36,8 @@ poorly: Windows notifications, an unread count on the icon, start with Windows, 
   - Thunderbird's *Message* menu (reply, archive, tag…) is not here: it acts on the selected
     message, which lives inside the web page. Use pl_mail's own buttons and shortcuts.
 - **"Server unreachable" page** with the cause and *Try again* / *Edit settings* buttons, instead of
-  the browser's error page.
+  the browser's error page. It tries again by itself, every 5 seconds at first and every minute in
+  the end, and opens the mail as soon as the server answers.
 - **Four languages**, the same as plMail: English, Deutsch, Français and Pirate English. The
   application follows the Windows language by default; change it in the settings.
 - **Links in mails** open in your default browser (links to your own pl_mail server stay in the

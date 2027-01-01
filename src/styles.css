@@ -94,6 +94,7 @@ button:disabled { opacity: .6; cursor: progress; }
   background: var(--surface); border: 1px solid var(--line); color: var(--danger);
 }
 .tips { margin: 0 0 18px; padding-left: 20px; color: var(--ink-soft); line-height: 1.6; }
+.next { margin-bottom: 10px; text-align: center; font-variant-numeric: tabular-nums; }
 
 button.link { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 600; text-decoration: underline; }
 button.link:hover { filter: brightness(1.15); }

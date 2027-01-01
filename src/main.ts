@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { applyLanguage, isLang, type Lang, LANGUAGES, systemLanguage, t } from "./i18n";
+import { createReconnection } from "./reconnect";
 import "./styles.css";
 
 interface Settings {
@@ -42,6 +43,8 @@ let lastUpdate: UpdateInfo | undefined;
 
 function show(view: (typeof views)[number]) {
   for (const v of views) $(`view-${v}`).hidden = v !== view;
+  if (view === "unreachable") reconnection.start();
+  else reconnection.stop();
   // Later changes arrive as `status` events.
   if (view === "settings") refreshStatus();
 }
@@ -155,6 +158,31 @@ function isCertificateError(message: string) {
   return /certificat|zertifikat/i.test(message);
 }
 
+/** The reason the server could not be reached, and the advice that goes with it. */
+function renderUnreachable(message: string) {
+  $("unreachable-detail").textContent = message;
+  // The network is not to blame for a certificate that is refused.
+  const certificate = isCertificateError(message);
+  $("tips-certificate").hidden = !certificate;
+  $("tips-network").hidden = certificate;
+}
+
+const reconnection = createReconnection({
+  attempt: () => invoke<boolean>("server_is_back"),
+  onBack: () => invoke("retry_open"),
+  onError: renderUnreachable,
+  onWait: (seconds) => {
+    $<HTMLButtonElement>("retry").disabled = seconds === 0;
+    $("unreachable-next").textContent = seconds
+      ? t("unreachable.next", { seconds: String(seconds) })
+      : t("unreachable.trying");
+  },
+});
+// The network is back: no need to wait for the next attempt.
+window.addEventListener("online", () => {
+  if (!$("view-unreachable").hidden) reconnection.now();
+});
+
 async function route() {
   const req = await invoke<ViewRequest>("take_view");
   const s = await loadSettings();
@@ -165,11 +193,7 @@ async function route() {
   } else if (req.view === "unreachable") {
     const host = s.server_url.replace(/^https?:\/\//, "");
     $("unreachable-lead").textContent = t("unreachable.lead", { host });
-    $("unreachable-detail").textContent = req.message;
-    // The network is not to blame for a certificate that is refused.
-    const certificate = isCertificateError(req.message);
-    $("tips-certificate").hidden = !certificate;
-    $("tips-network").hidden = certificate;
+    renderUnreachable(req.message);
   } else if (req.view === "update") {
     renderUpdate(await invoke<UpdateInfo>("get_update_info"));
   }
@@ -219,7 +243,7 @@ $("handle_mailto").addEventListener("change", () => {
 });
 $("default-apps").addEventListener("click", () => invoke("open_default_apps"));
 $("test").addEventListener("click", () => invoke("send_test_notification"));
-$("retry").addEventListener("click", () => invoke("retry_open"));
+$("retry").addEventListener("click", () => reconnection.now());
 $("to-settings").addEventListener("click", async () => {
   await loadSettings();
   show("settings");

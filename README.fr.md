@@ -43,7 +43,8 @@ Windows, icône dans la barre système.
     sur le message sélectionné, qui vit dans la page web ; utilisez les boutons et les raccourcis
     de pl_mail.
 - **Page « serveur injoignable »** avec la cause et les boutons *Réessayer* / *Modifier les
-  paramètres*, au lieu de la page d'erreur du navigateur.
+  paramètres*, au lieu de la page d'erreur du navigateur. Elle réessaie d'elle-même, toutes les
+  5 secondes au début et toutes les minutes à la fin, et ouvre le courrier dès que le serveur répond.
 - **Quatre langues**, celles de plMail : English, Deutsch, Français et Pirate English. Par défaut
   l'application suit la langue de Windows ; elle se change dans les paramètres.
 - **Liens dans les mails** : ouverts dans votre navigateur par défaut (les liens vers votre propre
