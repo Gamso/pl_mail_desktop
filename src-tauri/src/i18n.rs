@@ -338,6 +338,15 @@ pub fn tr(lang: Lang, key: &str) -> &'static str {
                 "Enter a spare key.",
             ],
         ),
+        "err.other_server" => pick(
+            lang,
+            [
+                "This is another server: enter the app password made for it.",
+                "Das ist ein anderer Server: Gib das dafür erstellte App-Passwort ein.",
+                "C'est un autre serveur : saisissez le mot de passe d'application créé pour lui.",
+                "This be another ship: give the spare key made for her.",
+            ],
+        ),
         "err.save_password" => pick(
             lang,
             [

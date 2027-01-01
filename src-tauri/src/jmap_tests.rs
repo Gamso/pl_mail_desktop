@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -81,12 +83,12 @@ fn healthy(method: &str, path: &str, body: &str, origin: &str) -> (u16, String) 
     let call = |name: &str| body.contains(&format!("\"{name}\""));
     let response = if call("Email/changes") {
         let mut answers = vec![
-            json!(["Email/changes", { "newState": "s2", "created": ["a", "b", "c"], "hasMoreChanges": false }, "c"]),
+            json!(["Email/changes", { "newState": "s2", "created": ["a", "b", "c"], "hasMoreChanges": false }, "c0"]),
         ];
         // The unread count travels in the same request.
         if call("Mailbox/get") {
             answers.push(
-                json!(["Mailbox/get", { "list": [{ "id": "inbox1", "unreadEmails": 4 }] }, "u"]),
+                json!(["Mailbox/get", { "list": [{ "id": "inbox1", "unreadEmails": 4 }] }, "u0"]),
             );
         }
         json!(answers)
@@ -105,7 +107,7 @@ fn healthy(method: &str, path: &str, body: &str, origin: &str) -> (u16, String) 
               "preview": "", "keywords": {}, "mailboxIds": { "box2": true } }
         ] }, "g"]])
     } else if call("Mailbox/get") {
-        json!([["Mailbox/get", { "list": [{ "id": "inbox1", "unreadEmails": 4 }] }, "u"]])
+        json!([["Mailbox/get", { "list": [{ "id": "inbox1", "unreadEmails": 4 }] }, "u0"]])
     } else {
         json!([])
     };
@@ -301,7 +303,7 @@ async fn a_state_that_does_not_move_ends_the_changes_loop() {
         if method == "GET" || !body.contains("Email/changes") {
             return healthy(method, path, body, origin);
         }
-        let answer = json!([["Email/changes", { "created": [], "hasMoreChanges": true }, "c"]]);
+        let answer = json!([["Email/changes", { "created": [], "hasMoreChanges": true }, "c0"]]);
         (200, json!({ "methodResponses": answer }).to_string())
     })
     .await;
@@ -347,7 +349,7 @@ async fn created_messages_are_fetched_in_chunks() {
         }
         let answer = if body.contains("Email/changes") {
             let created: Vec<String> = (0..120).map(|i| i.to_string()).collect();
-            json!([["Email/changes", { "newState": "s2", "created": created, "hasMoreChanges": false }, "c"]])
+            json!([["Email/changes", { "newState": "s2", "created": created, "hasMoreChanges": false }, "c0"]])
         } else {
             let request: serde_json::Value = serde_json::from_str(body).unwrap();
             let ids = request["methodCalls"][0][1]["ids"].as_array().unwrap().len();
@@ -431,4 +433,183 @@ async fn the_cause_of_a_failed_request_is_reported() {
     );
     let error = client(&closed).session().await.err().unwrap();
     assert!(error.ends_with(&Cause::Refused.text(Lang::En)), "{error}");
+}
+
+/// A mail account as the session lists it.
+fn mail_account() -> serde_json::Value {
+    json!({ "name": "me@example.com", "accountCapabilities": { "urn:ietf:params:jmap:mail": {} } })
+}
+
+/// Answers a request about any number of accounts, whose Inbox holds `unread` messages and
+/// receives message "a" between the states s1 and s2.
+fn answer_all(body: &str, unread: u64) -> Vec<serde_json::Value> {
+    let request: serde_json::Value = serde_json::from_str(body).unwrap();
+    let calls = request["methodCalls"].as_array().unwrap();
+    calls
+        .iter()
+        .map(|call| {
+            let args = &call[1];
+            let result = match call[0].as_str().unwrap() {
+                "Email/changes" if args["sinceState"] == "s1" => {
+                    json!({ "newState": "s2", "created": ["a"], "hasMoreChanges": false })
+                }
+                "Email/changes" => {
+                    json!({ "newState": "s2", "created": [], "hasMoreChanges": false })
+                }
+                "Mailbox/get" => {
+                    json!({ "list": [{ "id": "inbox1", "role": "inbox", "unreadEmails": unread }] })
+                }
+                _ if args["ids"] == json!([]) => json!({ "state": "s1", "list": [] }),
+                _ => json!({ "list": [{
+                    "id": "a", "subject": "Hello", "keywords": {}, "mailboxIds": { "inbox1": true }
+                }] }),
+            };
+            json!([call[0], result, call[2]])
+        })
+        .collect()
+}
+
+/// Runs `times` checks in a row, as the poller does, and gives back what they found.
+async fn check(
+    client: &Client,
+    cursors: &mut Vec<AccountCursor>,
+    times: usize,
+) -> (Vec<String>, Result<(), String>) {
+    let (mut url, mut need_session, mut found) = (String::new(), true, vec![]);
+    let mut last = Ok(());
+    for _ in 0..times {
+        last =
+            crate::check_accounts(client, &mut url, cursors, &mut need_session, &mut found).await;
+    }
+    (found.into_iter().map(|m| m.account_id).collect(), last)
+}
+
+#[tokio::test]
+async fn an_account_connected_later_is_watched() {
+    static REQUESTS: AtomicUsize = AtomicUsize::new(0);
+    let base = serve(|method, _path, body, origin| {
+        // The second account is connected once the first check is over.
+        let later = REQUESTS.load(SeqCst) >= 1;
+        if method == "GET" {
+            let mut accounts = json!({ "1": mail_account() });
+            if later {
+                accounts["2"] = mail_account();
+            }
+            let session = json!({ "apiUrl": format!("{origin}/jmap/api"), "accounts": accounts });
+            return (200, session.to_string());
+        }
+        REQUESTS.fetch_add(1, SeqCst);
+        let state = if later { "two accounts" } else { "one account" };
+        let answer = json!({ "sessionState": state, "methodResponses": answer_all(body, 1) });
+        (200, answer.to_string())
+    })
+    .await;
+    let mut cursors = vec![];
+    let (_, result) = check(&client(&base), &mut cursors, 3).await;
+    assert_eq!(result, Ok(()));
+    assert_eq!(cursors.len(), 2);
+    assert!(cursors.iter().all(|c| c.state.is_some()));
+}
+
+#[tokio::test]
+async fn an_account_the_server_fails_on_does_not_hide_the_others() {
+    let base = serve(|method, _path, body, origin| {
+        if method == "GET" {
+            let accounts = json!({ "1": mail_account(), "2": mail_account() });
+            let session = json!({ "apiUrl": format!("{origin}/jmap/api"), "accounts": accounts });
+            return (200, session.to_string());
+        }
+        if body.contains(r#""accountId":"1""#) {
+            return (500, "{}".to_string());
+        }
+        (
+            200,
+            json!({ "methodResponses": answer_all(body, 7) }).to_string(),
+        )
+    })
+    .await;
+    let mut cursors = vec![];
+    let (found, result) = check(&client(&base), &mut cursors, 2).await;
+    assert!(
+        result.unwrap_err().contains("500"),
+        "the error is still reported"
+    );
+    assert_eq!(found, ["2"]);
+    assert_eq!(cursors[1].unread, 7);
+}
+
+#[tokio::test]
+async fn a_server_that_refuses_the_password_is_not_asked_about_every_account() {
+    static REQUESTS: AtomicUsize = AtomicUsize::new(0);
+    let base = serve(|method, _path, _body, origin| {
+        if method == "GET" {
+            let accounts = json!({ "1": mail_account(), "2": mail_account(), "3": mail_account() });
+            let session = json!({ "apiUrl": format!("{origin}/jmap/api"), "accounts": accounts });
+            return (200, session.to_string());
+        }
+        REQUESTS.fetch_add(1, SeqCst);
+        (401, "{}".to_string())
+    })
+    .await;
+    let (_, result) = check(&client(&base), &mut vec![], 1).await;
+    assert!(crate::jmap::is_unauthorized(Lang::En, &result.unwrap_err()));
+    assert_eq!(REQUESTS.load(SeqCst), 1);
+}
+
+#[tokio::test]
+async fn all_accounts_are_asked_about_in_one_request() {
+    static REQUESTS: AtomicUsize = AtomicUsize::new(0);
+    let base = serve(|_method, _path, body, _origin| {
+        REQUESTS.fetch_add(1, SeqCst);
+        (
+            200,
+            json!({ "methodResponses": answer_all(body, 2) }).to_string(),
+        )
+    })
+    .await;
+    let mut cursors: Vec<AccountCursor> = (0..10)
+        .map(|i| {
+            let (id, name) = (i.to_string(), String::new());
+            let mut cursor = AccountCursor::new(MailAccount { id, name });
+            cursor.state = Some("s2".to_string());
+            cursor.inbox_id = Some("inbox1".to_string());
+            cursor
+        })
+        .collect();
+    let mut found = vec![];
+    let api = format!("{base}/jmap/api");
+    client(&base)
+        .check_all(&api, &mut cursors, &mut found)
+        .await
+        .unwrap();
+    assert!(found.is_empty());
+    assert!(cursors.iter().all(|c| c.unread == 2));
+    // Ten accounts, eight to a request.
+    assert_eq!(REQUESTS.load(SeqCst), 2);
+}
+
+#[tokio::test]
+async fn an_inbox_that_could_not_be_read_is_looked_up_again() {
+    static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
+    let base = serve(|method, path, body, origin| {
+        if body.contains("\"ids\":[]") && LOOKUPS.fetch_add(1, SeqCst) == 0 {
+            let answer = json!([
+                ["Email/get", { "state": "s1", "list": [] }, "e"],
+                ["error", { "type": "serverFail" }, "m"]
+            ]);
+            return (200, json!({ "methodResponses": answer }).to_string());
+        }
+        healthy(method, path, body, origin)
+    })
+    .await;
+    let client = client(&base);
+    let api = client.session().await.unwrap().api_url;
+    let mut cursor = cursor();
+    for _ in 0..2 {
+        assert!(client.new_mail(&api, &mut cursor).await.unwrap().is_empty());
+    }
+    let mails = client.new_mail(&api, &mut cursor).await.unwrap();
+    let subjects: Vec<&str> = mails.iter().map(|m| m.subject.as_str()).collect();
+    assert_eq!(subjects, ["Hello"], "the Inbox only, not every folder");
+    assert_eq!(cursor.unread, 4);
 }

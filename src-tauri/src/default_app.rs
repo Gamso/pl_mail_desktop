@@ -8,6 +8,7 @@ use std::{io, path::Path};
 
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
+// The uninstaller removes these too: keep windows/hooks.nsh in step.
 const PROG_ID: &str = r"Software\Classes\plMailDesktop.Mailto";
 const CLIENT: &str = r"Software\Clients\Mail\plMail Desktop";
 const CAPABILITIES: &str = r"Software\Clients\Mail\plMail Desktop\Capabilities";

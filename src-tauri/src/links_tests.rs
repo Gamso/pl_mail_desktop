@@ -45,7 +45,7 @@ fn a_mailto_link_opens_a_composer() {
     let server = url("https://mail.example.com");
     assert_eq!(
         classify(&server, &url("mailto:alice@example.com")),
-        LinkAction::Compose("/compose/new?to=alice%40example.com".to_string())
+        LinkAction::Compose(crate::mailto::compose_path("mailto:alice@example.com").unwrap())
     );
 }
 
@@ -109,6 +109,39 @@ mod navigation {
     }
 
     #[test]
+    fn a_link_that_only_looks_like_a_sign_in_goes_to_the_browser() {
+        let back = "redirect_uri=https%3A%2F%2Fmail.example.com%2F";
+        for link in [
+            format!("https://evil.example.net/?{back}"),
+            format!("https://evil.example.net/?{back}&client_id=x"),
+            format!("https://evil.example.net/?{back}&client_id=&response_type=code"),
+            format!("http://evil.example.net/?{back}&client_id=x&response_type=code"),
+        ] {
+            let target = url(&link);
+            assert_eq!(
+                navigation(&url(SERVER), &target, false),
+                Navigation::OpenInBrowser(target)
+            );
+        }
+    }
+
+    #[test]
+    fn a_sign_in_ends_on_its_own() {
+        use crate::links::SignIn;
+        use std::time::{Duration, Instant};
+
+        let start = Instant::now();
+        let mut sign_in = SignIn::default();
+        assert!(!sign_in.active(start));
+        sign_in.start(start);
+        assert!(sign_in.active(start + Duration::from_secs(60)));
+        assert!(!sign_in.active(start + Duration::from_secs(3600)));
+        sign_in.start(start);
+        sign_in.end();
+        assert!(!sign_in.active(start));
+    }
+
+    #[test]
     fn a_redirect_uri_to_another_site_is_not_a_sign_in() {
         let target =
             url("https://evil.example.net/auth?redirect_uri=https%3A%2F%2Fevil.example.net%2F");
@@ -158,7 +191,7 @@ mod navigation {
     fn mailto_opens_the_composer() {
         assert!(matches!(
             navigation(&url(SERVER), &url("mailto:bob@example.com"), false),
-            Navigation::Compose(path) if path.starts_with("/compose/new?to=bob")
+            Navigation::Compose(path) if path.ends_with("&to=bob%40example%2Ecom")
         ));
     }
 }

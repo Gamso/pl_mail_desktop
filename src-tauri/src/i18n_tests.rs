@@ -37,6 +37,7 @@ const KEYS: &[&str] = &[
     "err.dns",
     "err.scheme",
     "err.need_password",
+    "err.other_server",
     "err.save_password",
     "err.no_server",
     "err.window",

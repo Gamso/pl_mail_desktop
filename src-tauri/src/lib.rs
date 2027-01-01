@@ -21,6 +21,7 @@ mod push;
 mod startup;
 #[cfg(test)]
 mod startup_tests;
+mod store;
 mod updates;
 #[cfg(test)]
 mod updates_tests;
@@ -45,8 +46,6 @@ use jmap::{AccountCursor, Client};
 
 /// Working name of the client, shown in titles, the About page and the tray.
 const APP_NAME: &str = "plMail Desktop";
-const KEYRING_SERVICE: &str = "plmail-client";
-const KEYRING_USER: &str = "app-password";
 const MIN_INTERVAL: u64 = 15;
 
 /// Injected in every frame of the mail window, the mail body's included.
@@ -137,10 +136,7 @@ fn settings_path(app: &AppHandle) -> PathBuf {
 }
 
 fn read_settings(app: &AppHandle) -> Settings {
-    std::fs::read_to_string(settings_path(app))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    store::read_json(&settings_path(app)).unwrap_or_default()
 }
 
 /// The settings, from memory after the first read: they are asked for at every menu action,
@@ -154,19 +150,24 @@ fn load_settings(app: &AppHandle) -> Settings {
         .clone()
 }
 
-/// The app password, from memory after the first look in the Windows credential store.
+/// The app password, from memory after the first look in the Windows credential store. An error
+/// when the store cannot be read, which is not remembered: the next call looks again.
+fn stored_password(app: &AppHandle) -> keyring::Result<Option<String>> {
+    let shared = app.state::<Shared>();
+    let mut known = shared.password.lock().unwrap();
+    if let Some(password) = known.as_ref() {
+        return Ok(password.clone());
+    }
+    let password = store::read_password()?;
+    *known = Some(password.clone());
+    Ok(password)
+}
+
 fn password(app: &AppHandle) -> Option<String> {
-    app.state::<Shared>()
-        .password
-        .lock()
-        .unwrap()
-        .get_or_insert_with(|| {
-            keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
-                .ok()?
-                .get_password()
-                .ok()
-        })
-        .clone()
+    stored_password(app)
+        .inspect_err(|e| log::warn!("could not read the app password: {e}"))
+        .ok()
+        .flatten()
 }
 
 fn lang(app: &AppHandle) -> Lang {
@@ -373,8 +374,8 @@ fn notify_mails(app: &AppHandle, mails: &[jmap::NewMail]) {
 /// The longest wait between two checks while the server refuses the app password.
 const MAX_BACKOFF: Duration = Duration::from_secs(30 * 60);
 
-/// One check of every account. New mail found before an error is still handed back, so it gets
-/// notified even when a later account fails.
+/// One check of every account. New mail found in the others is still handed back when one account
+/// fails, so it gets notified.
 async fn check_accounts(
     client: &Client,
     api_url: &mut String,
@@ -388,10 +389,13 @@ async fn check_accounts(
         *cursors = jmap::merge_cursors(std::mem::take(cursors), session.mail_accounts);
         *need_session = false;
     }
-    for cur in cursors.iter_mut() {
-        found.extend(client.new_mail(api_url, cur).await?);
+    let known = client.session_state();
+    let result = client.check_all(api_url, cursors, found).await;
+    // The session moved: an account was connected or removed in pl_mail since it was read.
+    if known.is_some() && client.session_state() != known {
+        *need_session = true;
     }
-    Ok(())
+    result
 }
 
 async fn run_poller(app: AppHandle) {
@@ -452,6 +456,10 @@ async fn run_poller(app: AppHandle) {
             }
             Err(e) => {
                 need_session = true;
+                // The accounts that did answer still count.
+                if cursors.iter().any(|c| c.state.is_some()) {
+                    badge::set(&app, cursors.iter().map(|c| c.unread).sum());
+                }
                 if jmap::is_unauthorized(ui, &e) {
                     // Asking again every minute will not bring the password back: say it once,
                     // then ask less and less often until the settings are saved again.
@@ -602,7 +610,14 @@ async fn save_settings(
 
     let token = match app_password.filter(|p| !p.is_empty()) {
         Some(p) => p,
-        None => password(&app).ok_or_else(|| tr(ui, "err.need_password").to_string())?,
+        None => {
+            let saved = password(&app).ok_or_else(|| tr(ui, "err.need_password").to_string())?;
+            // Another server must not receive a password that was not made for it.
+            if !store::same_server(&load_settings(&app).server_url, &settings.server_url) {
+                return Err(tr(ui, "err.other_server").to_string());
+            }
+            saved
+        }
     };
     let client = Client::new(
         &settings.server_url,
@@ -612,15 +627,10 @@ async fn save_settings(
     )?;
     client.session().await?;
 
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
-        .and_then(|e| e.set_password(&token))
+    store::save_password(&token)
         .map_err(|e| fill(tr(ui, "err.save_password"), &[("e", &e.to_string())]))?;
-    let path = settings_path(&app);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&path, serde_json::to_string_pretty(&settings).unwrap())
-        .map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+    store::write_whole(&settings_path(&app), &text).map_err(|e| e.to_string())?;
     {
         let shared = app.state::<Shared>();
         *shared.settings.lock().unwrap() = Some(settings.clone());
@@ -638,22 +648,7 @@ async fn save_settings(
         };
     }
 
-    #[cfg(windows)]
-    {
-        // As for autostart: a development build leaves the installed application's registration alone.
-        let registered = if cfg!(debug_assertions) {
-            Ok(())
-        } else if settings.handle_mailto {
-            std::env::current_exe().and_then(|exe| {
-                default_app::register(&exe, APP_NAME, "Opens mailto: links in your pl_mail inbox")
-            })
-        } else {
-            default_app::unregister()
-        };
-        if let Err(e) = registered {
-            log::warn!("mailto registration failed: {e}");
-        }
-    }
+    offer_for_mailto(settings.handle_mailto);
 
     // The mail window may point at the old address or certificate rules.
     if let Some(w) = app.get_webview_window("web") {
@@ -665,6 +660,28 @@ async fn save_settings(
     open_mail(&app);
     Ok(())
 }
+
+/// Lists the application among Windows' mail apps, or takes it off the list. As for autostart, a
+/// development build leaves the installed application's registration alone.
+#[cfg(windows)]
+fn offer_for_mailto(offer: bool) {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let done = if offer {
+        std::env::current_exe().and_then(|exe| {
+            default_app::register(&exe, APP_NAME, "Opens mailto: links in your pl_mail inbox")
+        })
+    } else {
+        default_app::unregister()
+    };
+    if let Err(e) = done {
+        log::warn!("mailto registration failed: {e}");
+    }
+}
+
+#[cfg(not(windows))]
+fn offer_for_mailto(_offer: bool) {}
 
 #[tauri::command]
 fn check_now(app: AppHandle) {
@@ -724,6 +741,22 @@ fn follow_link(app: &AppHandle, server: &tauri::Url, target: &tauri::Url) {
         links::LinkAction::Compose(path) => open_mail_at(app, Some(path)),
         links::LinkAction::Ignore => {}
     }
+}
+
+/// Names the site in the title bar while a sign-in shows a page that is not the server's: the
+/// window has no address bar, and a password is about to be typed in it.
+fn show_site(app: &AppHandle, server: &tauri::Url, target: &tauri::Url) {
+    let title = match target.host_str() {
+        Some(host) if target.origin() != server.origin() => format!("{host} — {APP_NAME}"),
+        _ => APP_NAME.to_string(),
+    };
+    let app = app.clone();
+    // This runs inside WebView2's own callback: hand the work to another thread.
+    tauri::async_runtime::spawn(async move {
+        if let Some(w) = app.get_webview_window("web") {
+            let _ = w.set_title(&title);
+        }
+    });
 }
 
 /// What launching the app again should show: the mail, or the setup if there is none yet.
@@ -829,7 +862,7 @@ async fn open_mail_window(app: &AppHandle, path: Option<String>) -> Result<(), S
     let nav_app = app.clone();
     let nav_server = server.clone();
     let cert_server = server.clone();
-    let signing_in = std::sync::atomic::AtomicBool::new(false);
+    let sign_in = std::sync::Mutex::new(links::SignIn::default());
 
     let window = WebviewWindowBuilder::new(app, "web", WebviewUrl::External(start))
         .title(APP_NAME)
@@ -844,16 +877,22 @@ async fn open_mail_window(app: &AppHandle, path: Option<String>) -> Result<(), S
         // The window itself only ever shows the server (and a sign-in it started): anything
         // else goes to the browser, so a mail cannot pass a foreign page off as the mail client.
         .on_navigation(move |target| {
-            use std::sync::atomic::Ordering::Relaxed;
-            match links::navigation(&nav_server, target, signing_in.load(Relaxed)) {
+            let now = std::time::Instant::now();
+            let mut sign_in = sign_in.lock().unwrap();
+            let active = sign_in.active(now);
+            match links::navigation(&nav_server, target, active) {
                 links::Navigation::Stay => {
                     if target.origin() == nav_server.origin() {
-                        signing_in.store(false, Relaxed);
+                        sign_in.end();
+                    }
+                    if active {
+                        show_site(&nav_app, &nav_server, target);
                     }
                     true
                 }
                 links::Navigation::StartSignIn => {
-                    signing_in.store(true, Relaxed);
+                    sign_in.start(now);
+                    show_site(&nav_app, &nav_server, target);
                     true
                 }
                 links::Navigation::Compose(path) => {
@@ -1133,6 +1172,42 @@ fn close_dialog(app: AppHandle) {
     hide_main(&app);
 }
 
+/// What a launch does once the application is configured.
+fn start(app: &AppHandle) {
+    restart_poller(app);
+    let args: Vec<String> = std::env::args().collect();
+    // Started by a `mailto:` link: open the composer. Otherwise show the mail, except at logon
+    // when the user prefers the tray only.
+    if let Some(path) = mailto::from_args(&args) {
+        open_mail_at(app, Some(path));
+    } else if startup::opens_window(&args, load_settings(app).start_in_tray) {
+        if startup::at_logon(&args) {
+            open_mail_after_logon(app);
+        } else {
+            open_mail(app);
+        }
+    }
+}
+
+/// The credential store may not be ready right at logon. Keep trying for a minute instead of
+/// taking the application for one that was never set up.
+fn start_when_readable(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..12 {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            if stored_password(&app).is_ok() {
+                break;
+            }
+        }
+        if configured(&app) {
+            start(&app);
+        } else {
+            show_view(&app, "settings", "");
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1243,6 +1318,12 @@ pub fn run() {
 
             updates::spawn_auto_check(&handle);
 
+            // Uninstalling takes the application off Windows' list of mail apps: put it back after
+            // a reinstall, when the setting still asks for it.
+            if load_settings(&handle).handle_mailto {
+                offer_for_mailto(true);
+            }
+
             // Installing a new version by hand through the "uninstall first" path deletes Windows'
             // autostart entry. Put it back when the setting says the application should start with
             // Windows. A development build leaves the installed application's entry alone.
@@ -1254,19 +1335,9 @@ pub fn run() {
             }
 
             if configured(&handle) {
-                restart_poller(&handle);
-                let args: Vec<String> = std::env::args().collect();
-                // Started by a `mailto:` link: open the composer. Otherwise show the mail, except
-                // at logon when the user prefers the tray only.
-                if let Some(path) = mailto::from_args(&args) {
-                    open_mail_at(&handle, Some(path));
-                } else if startup::opens_window(&args, load_settings(&handle).start_in_tray) {
-                    if startup::at_logon(&args) {
-                        open_mail_after_logon(&handle);
-                    } else {
-                        open_mail(&handle);
-                    }
-                }
+                start(&handle);
+            } else if stored_password(&handle).is_err() {
+                start_when_readable(&handle);
             } else {
                 show_view(&handle, "settings", "");
             }
