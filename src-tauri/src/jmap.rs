@@ -109,6 +109,94 @@ pub fn merge_cursors(
         .collect()
 }
 
+/// Why a request got no answer. reqwest's own message only says that it was not sent; the reason
+/// is further down its chain of sources.
+#[derive(Debug, PartialEq)]
+pub enum Cause {
+    /// The server answers, but its certificate is out of date.
+    CertificateExpired,
+    /// The certificate is self-signed, or signed by an authority Windows does not know.
+    CertificateUntrusted,
+    /// The certificate was made for another address.
+    CertificateWrongName,
+    /// Any other reason to refuse the certificate.
+    Certificate(String),
+    /// The address does not exist, or there is no network to ask.
+    UnknownHost,
+    Timeout,
+    Refused,
+    Other(String),
+}
+
+impl Cause {
+    pub fn of(error: &(dyn std::error::Error + 'static)) -> Self {
+        use rustls::CertificateError as Bad;
+        use std::io;
+
+        let mut next = Some(error);
+        let mut last = String::new();
+        while let Some(e) = next {
+            last = e.to_string();
+            if let Some(rustls::Error::InvalidCertificate(bad)) = e.downcast_ref() {
+                return match bad {
+                    Bad::Expired | Bad::ExpiredContext { .. } => Cause::CertificateExpired,
+                    Bad::UnknownIssuer => Cause::CertificateUntrusted,
+                    Bad::NotValidForName | Bad::NotValidForNameContext { .. } => {
+                        Cause::CertificateWrongName
+                    }
+                    other => Cause::Certificate(other.to_string()),
+                };
+            }
+            if let Some(e) = e.downcast_ref::<reqwest::Error>()
+                && e.is_timeout()
+            {
+                return Cause::Timeout;
+            }
+            // hyper keeps the type to itself; its message is all there is to go by.
+            if last.starts_with("dns error") {
+                return Cause::UnknownHost;
+            }
+            let io = e.downcast_ref::<io::Error>();
+            match io.map(io::Error::kind) {
+                Some(io::ErrorKind::ConnectionRefused) => return Cause::Refused,
+                Some(io::ErrorKind::TimedOut) => return Cause::Timeout,
+                _ => {}
+            }
+            // An io::Error steps over the error it wraps when asked for its source.
+            next = match io.and_then(io::Error::get_ref) {
+                Some(inner) => Some(inner),
+                None => e.source(),
+            };
+        }
+        Cause::Other(last)
+    }
+
+    pub fn is_certificate(&self) -> bool {
+        matches!(
+            self,
+            Cause::CertificateExpired
+                | Cause::CertificateUntrusted
+                | Cause::CertificateWrongName
+                | Cause::Certificate(_)
+        )
+    }
+
+    /// What to tell the user.
+    pub fn text(&self, lang: Lang) -> String {
+        let key = match self {
+            Cause::CertificateExpired => "err.cert_expired",
+            Cause::CertificateUntrusted => "err.cert_untrusted",
+            Cause::CertificateWrongName => "err.cert_name",
+            Cause::Certificate(why) => return fill(tr(lang, "err.cert"), &[("e", why)]),
+            Cause::UnknownHost => "err.dns",
+            Cause::Timeout => "err.timeout",
+            Cause::Refused => "err.refused",
+            Cause::Other(why) => return why.clone(),
+        };
+        tr(lang, key).to_string()
+    }
+}
+
 /// Is this error the server refusing the app password?
 pub fn is_unauthorized(lang: Lang, error: &str) -> bool {
     error == tr(lang, "err.unauthorized")
@@ -179,9 +267,14 @@ impl Client {
             .send()
             .await
             .map_err(|e| {
+                let cause = Cause::of(&e);
+                let text = cause.text(self.lang);
+                if cause.is_certificate() {
+                    return text;
+                }
                 fill(
                     tr(self.lang, "err.unreachable"),
-                    &[("base", &self.base), ("e", &e.to_string())],
+                    &[("base", &self.base), ("e", &text)],
                 )
             })?;
         match res.status().as_u16() {
@@ -234,10 +327,12 @@ impl Client {
             .send()
             .await
             .map_err(|e| {
-                fill(
-                    tr(self.lang, "err.unreachable_short"),
-                    &[("e", &e.to_string())],
-                )
+                let cause = Cause::of(&e);
+                let text = cause.text(self.lang);
+                if cause.is_certificate() {
+                    return text;
+                }
+                fill(tr(self.lang, "err.unreachable_short"), &[("e", &text)])
             })?;
         if res.status().as_u16() == 401 {
             return Err(CallError::Everywhere(
@@ -540,8 +635,6 @@ pub async fn probe(base: &str, accept_invalid_certs: bool, lang: Lang) -> Result
             &[("code", &r.status().as_u16().to_string())],
         )),
         Ok(_) => Ok(()),
-        Err(e) if e.is_timeout() => Err(tr(lang, "err.timeout").to_string()),
-        Err(e) if e.is_connect() => Err(tr(lang, "err.refused").to_string()),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(Cause::of(&e).text(lang)),
     }
 }

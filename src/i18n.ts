@@ -183,6 +183,24 @@ const T: Record<string, Entry> = {
     fr: "Si l'adresse a changé, modifiez-la dans les paramètres.",
     pi: "If the address has changed, edit it in the settings.",
   },
+  "unreachable.cert1": {
+    en: "The server is running: only its certificate is the problem.",
+    de: "Der Server läuft: Nur sein Zertifikat ist das Problem.",
+    fr: "Le serveur fonctionne : seul son certificat pose problème.",
+    pi: "The server be afloat: only its certificate be rotten.",
+  },
+  "unreachable.cert2": {
+    en: "If it was just renewed, restart the web server or the reverse proxy so that it is used.",
+    de: "Wurde es gerade erneuert, starte den Webserver oder den Reverse-Proxy neu, damit es verwendet wird.",
+    fr: "S'il vient d'être renouvelé, redémarrez le serveur web ou le reverse proxy pour qu'il soit utilisé.",
+    pi: "If it was just renewed, wake the web server or the reverse proxy so that it be used.",
+  },
+  "unreachable.cert3": {
+    en: "If you signed it yourself, accept it in the advanced settings.",
+    de: "Hast du es selbst signiert, akzeptiere es in den erweiterten Einstellungen.",
+    fr: "Si vous l'avez signé vous-même, acceptez-le dans les options avancées.",
+    pi: "If ye forged it yerself, trust it in the advanced settings.",
+  },
   "unreachable.retry": { en: "Try again", de: "Erneut versuchen", fr: "Réessayer", pi: "Try again" },
   "unreachable.settings": { en: "Edit settings", de: "Einstellungen ändern", fr: "Modifier les paramètres", pi: "Edit settings" },
 };

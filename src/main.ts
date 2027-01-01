@@ -150,6 +150,11 @@ function renderUpdate(info: UpdateInfo) {
   $("update-close").hidden = !["checking", "uptodate", "error"].includes(info.state);
 }
 
+/** Is this message, in any of our languages, about the server's certificate? */
+function isCertificateError(message: string) {
+  return /certificat|zertifikat/i.test(message);
+}
+
 async function route() {
   const req = await invoke<ViewRequest>("take_view");
   const s = await loadSettings();
@@ -161,6 +166,10 @@ async function route() {
     const host = s.server_url.replace(/^https?:\/\//, "");
     $("unreachable-lead").textContent = t("unreachable.lead", { host });
     $("unreachable-detail").textContent = req.message;
+    // The network is not to blame for a certificate that is refused.
+    const certificate = isCertificateError(req.message);
+    $("tips-certificate").hidden = !certificate;
+    $("tips-network").hidden = certificate;
   } else if (req.view === "update") {
     renderUpdate(await invoke<UpdateInfo>("get_update_info"));
   }
@@ -197,7 +206,7 @@ $("form").addEventListener("submit", async (e) => {
   } catch (err) {
     error.textContent = String(err);
     // A self-signed certificate is the usual reason to fail on a home server.
-    if (/certificate|certificat|zertifikat|ssl|tls/i.test(String(err))) $<HTMLDetailsElement>("advanced").open = true;
+    if (isCertificateError(String(err))) $<HTMLDetailsElement>("advanced").open = true;
   } finally {
     save.disabled = false;
     save.textContent = label;

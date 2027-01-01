@@ -2783,6 +2783,7 @@ dependencies = [
  "log",
  "percent-encoding",
  "reqwest",
+ "rustls",
  "semver",
  "serde",
  "serde_json",
