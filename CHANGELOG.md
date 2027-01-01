@@ -4,6 +4,50 @@ All notable changes to plMail Desktop are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Activity page** (*Tools → Activity*, or from the settings): the mail that was announced, the
+  failed checks and the updates of the last month, day by day. Click a message to open it. It is kept
+  on this computer only and can be cleared.
+- **More in the tray menu**: new message, check for new mail now, and pause the notifications for an
+  hour.
+- **The "server unreachable" page reconnects by itself** and opens the mail as soon as the server
+  answers.
+
+### Changed
+
+- **Notifications follow the tabs and labels chosen in pl_mail** (*Settings → Notifications*). With
+  pl_mail's default, only the Primary tab notifies: switch the others on there if you want them. With
+  an older pl_mail, the whole inbox notifies as before.
+- **A `mailto:` link fills in the whole message**: every recipient, Cc, Bcc, the subject and the text.
+- **Less memory**: the settings window no longer keeps six processes running while it is closed, and
+  the mail window gives memory back while it is in the tray.
+- **Errors say what is wrong**: an expired or refused certificate and an unknown address have their
+  own message, instead of "connection refused" or "server unreachable".
+- Several accounts are checked in one request instead of one each.
+
+### Fixed
+
+- **An account added to pl_mail was not watched** until the application was restarted or an error
+  occurred.
+- **An account the server fails on no longer keeps the others from being checked.**
+- When the Inbox could not be read at the first check, mail from every folder was notified.
+- A `+` in a `mailto:` link became a space, so an address such as `me+news@example.com` was lost.
+- When Windows' credential store was not ready at logon, the application behaved as if it had never
+  been set up until it was restarted.
+- A power cut while the settings were being saved could lose them.
+- Uninstalling left the application in Windows' list of mail apps. *Delete the application data* now
+  removes the app password too.
+
+### Security
+
+- The saved app password is no longer sent to another server when the address is changed: that
+  server's own password has to be entered.
+- A sign-in with Google or Microsoft can leave the pl_mail server for fifteen minutes at most, needs a
+  complete request, and the title bar names the site being shown.
+
 ## [0.4.0] - 2026-11-14
 
 ### Added
