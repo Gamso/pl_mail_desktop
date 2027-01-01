@@ -5,11 +5,40 @@ use crate::i18n::{Lang, fill, tr};
 const USING: [&str; 2] = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"];
 const MAIL_CAP: &str = "urn:ietf:params:jmap:mail";
 
+/// How many accounts one request asks about. Each takes two calls, and RFC 8620 suggests servers
+/// accept at least 16 calls in a request.
+const ACCOUNTS_PER_REQUEST: usize = 8;
+
+/// Why a request to the API failed.
+enum CallError {
+    /// The server cannot be reached or refuses the app password: asking about another account
+    /// would fail the same way.
+    Everywhere(String),
+    /// The server answered this request with an error: another account may still be fine.
+    ThisRequest(String),
+}
+
+impl From<String> for CallError {
+    fn from(text: String) -> Self {
+        CallError::Everywhere(text)
+    }
+}
+
+impl From<CallError> for String {
+    fn from(error: CallError) -> Self {
+        match error {
+            CallError::Everywhere(text) | CallError::ThisRequest(text) => text,
+        }
+    }
+}
+
 pub struct Client {
     http: reqwest::Client,
     base: String,
     token: String,
     lang: Lang,
+    /// The `sessionState` of the last answer: it moves when the accounts change.
+    session_state: std::sync::Mutex<Option<String>>,
 }
 
 pub struct Session {
@@ -93,6 +122,33 @@ fn answer<'a>(resp: &'a [Value], call_id: &str) -> Option<&'a Value> {
     resp.iter().find(|r| r[2] == call_id)
 }
 
+/// The ids of an account's two calls within its group's request.
+fn call_ids(index: usize) -> (String, String) {
+    (format!("c{index}"), format!("u{index}"))
+}
+
+fn changes_call(account_id: &str, since: &str, call_id: &str) -> Value {
+    json!(["Email/changes", { "accountId": account_id, "sinceState": since, "maxChanges": 50 }, call_id])
+}
+
+/// What a check asks about one account: its changes, and its Inbox's unread count. Nothing for an
+/// account whose state is not known yet.
+fn changes_calls((index, cur): (usize, &AccountCursor)) -> Vec<Value> {
+    let Some(since) = cur.state.as_deref() else {
+        return vec![];
+    };
+    let (changes_id, unread_id) = call_ids(index);
+    let mut calls = vec![changes_call(&cur.account_id, since, &changes_id)];
+    if let Some(inbox) = cur.inbox_id.as_deref() {
+        calls.push(json!(["Mailbox/get", {
+            "accountId": cur.account_id,
+            "ids": [inbox],
+            "properties": ["unreadEmails"]
+        }, unread_id]));
+    }
+    calls
+}
+
 impl Client {
     pub fn new(
         base: &str,
@@ -110,6 +166,7 @@ impl Client {
             base: base.trim_end_matches('/').to_string(),
             token: token.to_string(),
             lang,
+            session_state: std::sync::Mutex::default(),
         })
     }
 
@@ -168,7 +225,7 @@ impl Client {
         })
     }
 
-    async fn call(&self, api_url: &str, calls: Vec<Value>) -> Result<Vec<Value>, String> {
+    async fn call(&self, api_url: &str, calls: Vec<Value>) -> Result<Vec<Value>, CallError> {
         let res = self
             .http
             .post(api_url)
@@ -183,24 +240,70 @@ impl Client {
                 )
             })?;
         if res.status().as_u16() == 401 {
-            return Err(tr(self.lang, "err.unauthorized").to_string());
-        }
-        if !res.status().is_success() {
-            return Err(fill(
-                tr(self.lang, "err.jmap"),
-                &[("code", &res.status().as_u16().to_string())],
+            return Err(CallError::Everywhere(
+                tr(self.lang, "err.unauthorized").to_string(),
             ));
         }
+        if !res.status().is_success() {
+            return Err(CallError::ThisRequest(fill(
+                tr(self.lang, "err.jmap"),
+                &[("code", &res.status().as_u16().to_string())],
+            )));
+        }
         let body: Value = res.json().await.map_err(|e| e.to_string())?;
+        if let Some(state) = body["sessionState"].as_str() {
+            *self.session_state.lock().unwrap() = Some(state.to_string());
+        }
         Ok(body["methodResponses"]
             .as_array()
             .cloned()
             .unwrap_or_default())
     }
 
+    /// The `sessionState` the server gave with its last answer, if any. When it is not the one
+    /// seen before, the session has to be read again: an account was added or removed.
+    pub fn session_state(&self) -> Option<String> {
+        self.session_state.lock().unwrap().clone()
+    }
+
+    /// Checks every account and adds the new mail to `found`. An account the server cannot answer
+    /// about does not keep the others from being checked; the first error is handed back.
+    pub async fn check_all(
+        &self,
+        api_url: &str,
+        cursors: &mut [AccountCursor],
+        found: &mut Vec<NewMail>,
+    ) -> Result<(), String> {
+        let mut first_error = None;
+        for group in cursors.chunks_mut(ACCOUNTS_PER_REQUEST) {
+            // One request for the whole group. When the server answers it with an error, which
+            // account is to blame is not known: ask about each one on its own.
+            let calls: Vec<Value> = group.iter().enumerate().flat_map(changes_calls).collect();
+            let answers = if calls.is_empty() || group.len() == 1 {
+                None
+            } else {
+                match self.call(api_url, calls).await {
+                    Ok(answers) => Some(answers),
+                    Err(CallError::ThisRequest(_)) => None,
+                    Err(e) => return Err(e.into()),
+                }
+            };
+            for (i, cur) in group.iter_mut().enumerate() {
+                match self.check_one(api_url, i, cur, answers.as_deref()).await {
+                    Ok(mails) => found.extend(mails),
+                    Err(CallError::ThisRequest(e)) => {
+                        first_error.get_or_insert(e);
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    }
+
     /// Records the current Email state and the Inbox id without reporting anything:
     /// mail that was already there before we started is not news.
-    pub async fn init(&self, api_url: &str, cur: &mut AccountCursor) -> Result<(), String> {
+    async fn init(&self, api_url: &str, cur: &mut AccountCursor) -> Result<(), CallError> {
         let id = cur.account_id.as_str();
         let resp = self
             .call(
@@ -211,52 +314,71 @@ impl Client {
                 ],
             )
             .await?;
-        cur.state = answer(&resp, "e")
-            .and_then(|r| r[1]["state"].as_str())
-            .map(String::from);
         let inbox = answer(&resp, "m")
             .and_then(|r| r[1]["list"].as_array())
             .and_then(|l| l.iter().find(|m| m["role"] == "inbox"));
+        // Without the Inbox there is no telling what is worth a notification, nor what to count:
+        // no state is kept, so the next check starts over from here.
+        cur.state = inbox
+            .and(answer(&resp, "e"))
+            .and_then(|r| r[1]["state"].as_str())
+            .map(String::from);
         cur.inbox_id = inbox.and_then(|m| m["id"].as_str()).map(String::from);
         cur.unread = inbox.and_then(|m| m["unreadEmails"].as_u64()).unwrap_or(0);
         Ok(())
     }
 
-    /// Unread mail that landed in the Inbox since the last call. The Inbox's unread count is
-    /// read in the same request and kept in the cursor; when the request fails, the cursor keeps
-    /// the count and the state it had.
+    /// Unread mail that landed in one account's Inbox since the last call.
+    #[cfg(test)]
     pub async fn new_mail(
         &self,
         api_url: &str,
         cur: &mut AccountCursor,
     ) -> Result<Vec<NewMail>, String> {
+        Ok(self.check_one(api_url, 0, cur, None).await?)
+    }
+
+    /// Unread mail that landed in the Inbox since the last call. The Inbox's unread count is
+    /// read in the same request and kept in the cursor; when the request fails, the cursor keeps
+    /// the count and the state it had. `answers` holds what the group's request already brought
+    /// back about this account, the `index`th of its group.
+    async fn check_one(
+        &self,
+        api_url: &str,
+        index: usize,
+        cur: &mut AccountCursor,
+        answers: Option<&[Value]>,
+    ) -> Result<Vec<NewMail>, CallError> {
         let Some(mut since) = cur.state.clone() else {
             self.init(api_url, cur).await?;
             return Ok(vec![]);
         };
         let id = cur.account_id.clone();
+        let (changes_id, unread_id) = call_ids(index);
         let mut created: Vec<String> = vec![];
         let mut first = true;
         loop {
-            let mut calls = vec![
-                json!(["Email/changes", { "accountId": id, "sinceState": since, "maxChanges": 50 }, "c"]),
-            ];
-            if let Some(inbox) = cur.inbox_id.as_deref().filter(|_| first) {
-                calls.push(json!(["Mailbox/get", {
-                    "accountId": id,
-                    "ids": [inbox],
-                    "properties": ["unreadEmails"]
-                }, "u"]));
-            }
-            let resp = self.call(api_url, calls).await?;
-            if let Some(unread) = answer(&resp, "u")
+            let fetched;
+            let resp = match answers.filter(|_| first) {
+                Some(known) => known,
+                None => {
+                    let calls = if first {
+                        changes_calls((index, &*cur))
+                    } else {
+                        vec![changes_call(&id, &since, &changes_id)]
+                    };
+                    fetched = self.call(api_url, calls).await?;
+                    &fetched
+                }
+            };
+            if let Some(unread) = answer(resp, &unread_id)
                 .filter(|r| r[0] == "Mailbox/get")
                 .and_then(|r| r[1]["list"][0]["unreadEmails"].as_u64())
             {
                 cur.unread = unread;
             }
             first = false;
-            let Some(r) = answer(&resp, "c") else {
+            let Some(r) = answer(resp, &changes_id) else {
                 return Ok(vec![]);
             };
             if r[0] == "error" {
