@@ -736,6 +736,22 @@ fn follow_link(app: &AppHandle, server: &tauri::Url, target: &tauri::Url) {
     }
 }
 
+/// Names the site in the title bar while a sign-in shows a page that is not the server's: the
+/// window has no address bar, and a password is about to be typed in it.
+fn show_site(app: &AppHandle, server: &tauri::Url, target: &tauri::Url) {
+    let title = match target.host_str() {
+        Some(host) if target.origin() != server.origin() => format!("{host} — {APP_NAME}"),
+        _ => APP_NAME.to_string(),
+    };
+    let app = app.clone();
+    // This runs inside WebView2's own callback: hand the work to another thread.
+    tauri::async_runtime::spawn(async move {
+        if let Some(w) = app.get_webview_window("web") {
+            let _ = w.set_title(&title);
+        }
+    });
+}
+
 /// What launching the app again should show: the mail, or the setup if there is none yet.
 fn show_main(app: &AppHandle) {
     if configured(app) {
@@ -839,7 +855,7 @@ async fn open_mail_window(app: &AppHandle, path: Option<String>) -> Result<(), S
     let nav_app = app.clone();
     let nav_server = server.clone();
     let cert_server = server.clone();
-    let signing_in = std::sync::atomic::AtomicBool::new(false);
+    let sign_in = std::sync::Mutex::new(links::SignIn::default());
 
     let window = WebviewWindowBuilder::new(app, "web", WebviewUrl::External(start))
         .title(APP_NAME)
@@ -854,16 +870,22 @@ async fn open_mail_window(app: &AppHandle, path: Option<String>) -> Result<(), S
         // The window itself only ever shows the server (and a sign-in it started): anything
         // else goes to the browser, so a mail cannot pass a foreign page off as the mail client.
         .on_navigation(move |target| {
-            use std::sync::atomic::Ordering::Relaxed;
-            match links::navigation(&nav_server, target, signing_in.load(Relaxed)) {
+            let now = std::time::Instant::now();
+            let mut sign_in = sign_in.lock().unwrap();
+            let active = sign_in.active(now);
+            match links::navigation(&nav_server, target, active) {
                 links::Navigation::Stay => {
                     if target.origin() == nav_server.origin() {
-                        signing_in.store(false, Relaxed);
+                        sign_in.end();
+                    }
+                    if active {
+                        show_site(&nav_app, &nav_server, target);
                     }
                     true
                 }
                 links::Navigation::StartSignIn => {
-                    signing_in.store(true, Relaxed);
+                    sign_in.start(now);
+                    show_site(&nav_app, &nav_server, target);
                     true
                 }
                 links::Navigation::Compose(path) => {
