@@ -13,6 +13,7 @@ const KEYS: &[&str] = &[
     "menu.help",
     "menu.plmail_settings",
     "menu.admin",
+    "menu.history",
     "menu.client_settings",
     "menu.about",
     "toast.many",

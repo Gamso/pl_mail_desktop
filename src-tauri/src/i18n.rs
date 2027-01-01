@@ -136,6 +136,10 @@ pub fn tr(lang: Lang, key: &str) -> &'static str {
                 "Cap'n's &quarters",
             ],
         ),
+        "menu.history" => pick(
+            lang,
+            ["Activit&y…", "Akti&vität …", "Acti&vité…", "Ship's &log…"],
+        ),
         "menu.client_settings" => pick(
             lang,
             [

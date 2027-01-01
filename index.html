@@ -16,6 +16,7 @@
         </header>
 
         <div id="status-chip" class="chip" hidden><span class="dot"></span><span id="status"></span></div>
+        <p class="below-chip" id="history-link-box"><button type="button" class="link" id="history-link" data-i18n="history.link"></button></p>
 
         <form id="form" autocomplete="off">
           <div class="field">
@@ -60,6 +61,25 @@
             <button type="button" class="ghost" id="test" data-i18n="btn.test"></button>
           </div>
         </form>
+      </section>
+
+      <!-- Activity -->
+      <section id="view-history" hidden>
+        <header class="hero">
+          <h1 data-i18n="history.title"></h1>
+          <p class="lead" data-i18n="history.lead"></p>
+        </header>
+        <div class="filters">
+          <button type="button" id="history-all" data-i18n="history.all"></button>
+          <button type="button" id="history-mail" data-i18n="history.mail"></button>
+          <button type="button" id="history-app" data-i18n="history.app"></button>
+        </div>
+        <p class="empty" id="history-empty" data-i18n="history.empty" hidden></p>
+        <div id="history-list"></div>
+        <div class="actions">
+          <button type="button" class="primary" id="history-close" data-i18n="about.close"></button>
+          <button type="button" class="ghost" id="history-clear" data-i18n="history.clear"></button>
+        </div>
       </section>
 
       <!-- About -->

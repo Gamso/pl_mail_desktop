@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { loadHistory, setUpHistory } from "./history";
 import { applyLanguage, isLang, type Lang, LANGUAGES, systemLanguage, t } from "./i18n";
 import { createReconnection } from "./reconnect";
 import "./styles.css";
@@ -18,7 +19,7 @@ interface Settings {
 }
 type SettingsView = Settings & { has_password: boolean; ui_language: Lang };
 interface ViewRequest {
-  view: "settings" | "about" | "unreachable" | "update";
+  view: "settings" | "history" | "about" | "unreachable" | "update";
   message: string;
 }
 interface UpdateInfo {
@@ -36,7 +37,7 @@ interface Status {
 
 const PROJECT_URL = "https://github.com/karatektus/pl_mail";
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const views = ["settings", "about", "unreachable", "update"] as const;
+const views = ["settings", "history", "about", "unreachable", "update"] as const;
 
 let firstRun = true;
 /** Has a page been shown yet? */
@@ -65,6 +66,7 @@ function renderStatus(status: Status) {
 
 /** Texts that depend on the language and on whether this is the first launch. */
 function renderDynamicTexts() {
+  $("history-link-box").hidden = firstRun;
   $("settings-title").textContent = t(firstRun ? "settings.title_first" : "settings.title");
   $("settings-lead").textContent = t(firstRun ? "settings.lead_first" : "settings.lead");
   $("save").textContent = t(firstRun ? "btn.connect" : "btn.save");
@@ -196,6 +198,8 @@ async function route() {
     const about = await invoke<{ name: string; version: string }>("get_about");
     $("about-name").textContent = about.name;
     $("about-version").textContent = about.version;
+  } else if (req.view === "history") {
+    await loadHistory();
   } else if (req.view === "unreachable") {
     const host = s.server_url.replace(/^https?:\/\//, "");
     $("unreachable-lead").textContent = t("unreachable.lead", { host });
@@ -254,6 +258,11 @@ $("to-settings").addEventListener("click", async () => {
   await loadSettings();
   show("settings");
 });
+setUpHistory();
+$("history-link").addEventListener("click", async () => {
+  await loadHistory();
+  show("history");
+});
 $("about-link").addEventListener("click", () => openUrl(PROJECT_URL));
 $("about-close").addEventListener("click", () => invoke("close_dialog"));
 
@@ -282,6 +291,9 @@ listen<[number, number | null]>("update-progress", ({ payload: [done, total] }) 
   $("update-progress-text").textContent = `${percent} %`;
 });
 
+listen("history", () => {
+  if (!$("view-history").hidden) loadHistory();
+});
 listen<Status>("status", ({ payload }) => renderStatus(payload));
 // Listen first: a request that came in between would be missed.
 listen("view", route).finally(route);
