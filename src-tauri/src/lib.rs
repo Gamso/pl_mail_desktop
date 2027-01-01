@@ -26,12 +26,19 @@ mod updates;
 mod updates_tests;
 mod zoom;
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
-    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
@@ -123,6 +130,10 @@ struct Shared {
     pending_update: std::sync::Mutex<updates::Pending>,
     /// Held while the mail window is being opened, so two requests cannot both build it.
     opening: Mutex<()>,
+    /// The same for the settings window.
+    opening_dialog: Mutex<()>,
+    /// The settings window was told to go, but may still be there for a moment.
+    dialog_closing: AtomicBool,
     /// The settings, read from disk once and replaced by `save_settings`.
     settings: std::sync::Mutex<Option<Settings>>,
     /// The app password from the credential store, read once (`Some(None)`: there is none).
@@ -222,8 +233,11 @@ fn hide_main(app: &AppHandle) {
     // Re-enable the mail window before hiding the dialog: Windows hands the focus to the next
     // window it can activate, and a disabled one is skipped in favour of some other application.
     set_mail_enabled(app, true);
+    // Closed for good rather than hidden: its web view keeps half a dozen processes running, for
+    // a window that is hardly ever opened.
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.hide();
+        app.state::<Shared>().dialog_closing.store(true, Relaxed);
+        let _ = w.destroy();
     }
     if let Some(mail) = app.get_webview_window("web")
         && mail.is_visible().unwrap_or(false)
@@ -239,15 +253,49 @@ fn set_mail_enabled(app: &AppHandle, enabled: bool) {
     }
 }
 
-/// Brings up the settings window on one of its pages.
+/// Brings up the settings window on one of its pages, building it if it is not open.
 fn show_view(app: &AppHandle, view: &str, message: &str) {
     *app.state::<Shared>().pending_view.lock().unwrap() = Some(ViewRequest {
         view: view.to_string(),
         message: message.to_string(),
     });
-    // The page re-reads the request itself; the event only tells a loaded page to do so.
-    let _ = app.emit_to("main", "view", ());
-    show_window(app);
+    let app = app.clone();
+    // Windows deadlocks when a window is built from the event-loop thread.
+    tauri::async_runtime::spawn(async move {
+        let shared = app.state::<Shared>();
+        let _opening = shared.opening_dialog.lock().await;
+        // One that is being closed cannot show anything any more: wait for it to be gone.
+        if shared.dialog_closing.swap(false, Relaxed) {
+            for _ in 0..100 {
+                if app.get_webview_window("main").is_none() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        if app.get_webview_window("main").is_some() {
+            // The page re-reads the request itself; the event only tells it to do so.
+            let _ = app.emit_to("main", "view", ());
+            show_window(&app);
+        } else if let Err(e) = build_dialog(&app) {
+            log::error!("could not open the settings window: {e}");
+        }
+    });
+}
+
+/// Builds the settings window as `tauri.conf.json` describes it. It is shown once its page is
+/// loaded, so that it does not open blank.
+fn build_dialog(app: &AppHandle) -> tauri::Result<()> {
+    let config = app.config().app.windows.iter().find(|w| w.label == "main");
+    let config = config.ok_or(tauri::Error::WindowNotFound)?;
+    WebviewWindowBuilder::from_config(app, config)?
+        .on_page_load(|window, page| {
+            if page.event() == PageLoadEvent::Finished {
+                show_window(window.app_handle());
+            }
+        })
+        .build()?;
+    Ok(())
 }
 
 async fn set_status(app: &AppHandle, ok: bool, text: &str) {
@@ -571,19 +619,10 @@ fn get_about(app: AppHandle) -> About {
     }
 }
 
-/// Hands the page whatever `show_view` queued; a freshly opened window gets the
-/// settings page, which is also the first-run welcome.
+/// Hands the page whatever `show_view` queued, or nothing when it has already been handed over.
 #[tauri::command]
-fn take_view(app: AppHandle) -> ViewRequest {
-    app.state::<Shared>()
-        .pending_view
-        .lock()
-        .unwrap()
-        .take()
-        .unwrap_or(ViewRequest {
-            view: "settings".to_string(),
-            message: String::new(),
-        })
+fn take_view(app: AppHandle) -> Option<ViewRequest> {
+    app.state::<Shared>().pending_view.lock().unwrap().take()
 }
 
 /// Checks the credentials against the server first, so a typo never gets saved.
@@ -1272,6 +1311,16 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_, event| {
+            // Closing the last window leaves the notifier running in the tray. Quitting goes
+            // through `exit`, which gives a code.
+            if let RunEvent::ExitRequested {
+                code: None, api, ..
+            } = event
+            {
+                api.prevent_exit();
+            }
+        });
 }

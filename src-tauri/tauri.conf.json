@@ -15,6 +15,7 @@
       {
         "title": "plMail Desktop",
         "label": "main",
+        "create": false,
         "width": 480,
         "height": 660,
         "visible": false,
