@@ -38,6 +38,8 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const views = ["settings", "about", "unreachable", "update"] as const;
 
 let firstRun = true;
+/** Has a page been shown yet? */
+let routed = false;
 let lastUpdate: UpdateInfo | undefined;
 
 function show(view: (typeof views)[number]) {
@@ -156,7 +158,11 @@ function isCertificateError(message: string) {
 }
 
 async function route() {
-  const req = await invoke<ViewRequest>("take_view");
+  // Two requests in a row can both be answered by the first call: nothing is left for the second.
+  const asked = await invoke<ViewRequest | null>("take_view");
+  if (!asked && routed) return;
+  routed = true;
+  const req = asked ?? { view: "settings", message: "" };
   const s = await loadSettings();
   if (req.view === "about") {
     const about = await invoke<{ name: string; version: string }>("get_about");
@@ -253,5 +259,5 @@ listen<[number, number | null]>("update-progress", ({ payload: [done, total] }) 
 });
 
 listen<Status>("status", ({ payload }) => renderStatus(payload));
-listen("view", route);
-route();
+// Listen first: a request that came in between would be missed.
+listen("view", route).finally(route);
