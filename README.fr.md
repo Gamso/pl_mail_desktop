@@ -48,6 +48,9 @@ Windows, icône dans la barre système.
 - **Page « serveur injoignable »** avec la cause et les boutons *Réessayer* / *Modifier les
   paramètres*, au lieu de la page d'erreur du navigateur. Elle réessaie d'elle-même, toutes les
   5 secondes au début et toutes les minutes à la fin, et ouvre le courrier dès que le serveur répond.
+- **Page d'activité** (*Outils → Activité*, ou depuis les paramètres) : le courrier annoncé, les
+  vérifications en échec et les mises à jour du dernier mois, jour par jour. Un clic sur un message
+  l'ouvre. Elle n'est gardée que sur cet ordinateur et peut être effacée.
 - **Quatre langues**, celles de plMail : English, Deutsch, Français et Pirate English. Par défaut
   l'application suit la langue de Windows ; elle se change dans les paramètres.
 - **Liens dans les mails** : ouverts dans votre navigateur par défaut (les liens vers votre propre

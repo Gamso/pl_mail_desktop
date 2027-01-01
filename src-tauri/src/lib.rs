@@ -5,6 +5,7 @@ mod badge;
 mod certs;
 #[cfg(windows)]
 mod default_app;
+mod history;
 mod i18n;
 #[cfg(test)]
 mod i18n_tests;
@@ -110,7 +111,7 @@ impl Default for Settings {
     }
 }
 
-/// What the settings window should show next: `settings`, `about` or `unreachable`.
+/// What the settings window should show next: `settings`, `history`, `about` or `unreachable`.
 #[derive(Serialize, Clone, Default)]
 struct ViewRequest {
     view: String,
@@ -485,6 +486,7 @@ async fn run_poller(app: AppHandle) {
             &mut found,
         )
         .await;
+        history::checked(&app, &found, &result);
         if !found.is_empty() {
             notify_mails(&app, &found);
         }
@@ -1071,6 +1073,7 @@ fn mail_menu(app: &AppHandle, ui: Lang) -> tauri::Result<Menu<tauri::Wry>> {
             &item("menu-plmail-settings", "menu.plmail_settings")?,
             &item("menu-admin", "menu.admin")?,
             &sep()?,
+            &item("menu-history", "menu.history")?,
             &item("menu-client-settings", "menu.client_settings")?,
         ],
     )?;
@@ -1104,6 +1107,7 @@ fn handle_menu(app: &AppHandle, id: &str) {
         "menu-plmail-settings" => open_web_page(app, "/settings"),
         "menu-admin" => open_web_page(app, "/admin"),
         "menu-client-settings" => show_view(app, "settings", ""),
+        "menu-history" => show_view(app, "history", ""),
         "menu-about" => show_view(app, "about", ""),
         "act:check" => sync_now(app),
         "act:quit" => app.exit(0),
@@ -1320,9 +1324,13 @@ pub fn run() {
         )
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Shared::default())
+        .manage(history::Store::default())
         .invoke_handler(tauri::generate_handler![
             get_settings,
             get_status,
+            history::get_history,
+            history::clear_history,
+            history::open_history_mail,
             get_about,
             take_view,
             save_settings,
@@ -1385,6 +1393,7 @@ pub fn run() {
                 .build(app)?;
 
             updates::spawn_auto_check(&handle);
+            history::started(&handle);
 
             // Uninstalling takes the application off Windows' list of mail apps: put it back after
             // a reinstall, when the setting still asks for it.

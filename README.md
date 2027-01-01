@@ -40,6 +40,9 @@ poorly: Windows notifications, an unread count on the icon, start with Windows, 
 - **"Server unreachable" page** with the cause and *Try again* / *Edit settings* buttons, instead of
   the browser's error page. It tries again by itself, every 5 seconds at first and every minute in
   the end, and opens the mail as soon as the server answers.
+- **Activity page** (*Tools → Activity*, or from the settings): the mail that was announced, the
+  failed checks and the updates of the last month, day by day. Click a message to open it. It is kept
+  on this computer only and can be cleared.
 - **Four languages**, the same as plMail: English, Deutsch, Français and Pirate English. The
   application follows the Windows language by default; change it in the settings.
 - **Links in mails** open in your default browser (links to your own pl_mail server stay in the
@@ -92,6 +95,7 @@ Where the data lives:
   `.window-state.json`, `zoom.json`)
 - password: Credential Manager, entry `app-password.plmail-client`
 - mail window session: `%LOCALAPPDATA%\fr.gamso.plmailclient\webview-plmail`
+- activity: `%LOCALAPPDATA%\fr.gamso.plmailclient\history.json` (senders and subjects, in clear)
 - log: `%LOCALAPPDATA%\fr.gamso.plmailclient\logs\plmail-desktop.log` (*Help → Open log folder*)
 
 To start over: quit the application, delete both `fr.gamso.plmailclient` folders and the
@@ -240,6 +244,7 @@ The graphical interface (windows, tray, menu bar) is not tested automatically: c
 | Path | Contents |
 |---|---|
 | `index.html`, `src/main.ts`, `src/styles.css` | Settings, about and error window |
+| `src/history.ts`, `src-tauri/src/history.rs` | Activity page |
 | `src/i18n.ts` | Text of those windows (en, de, fr, pirate) |
 | `src-tauri/src/lib.rs` | Application: windows, tray, menus, settings, check loop |
 | `src-tauri/src/jmap.rs` | Minimal JMAP client |

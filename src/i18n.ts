@@ -156,6 +156,26 @@ const T: Record<string, Entry> = {
     pi: "pl_mail be free software (AGPL-3.0) by karatektus. This ship sails independent o' the project.",
   },
   "about.link": { en: "See pl_mail on GitHub", de: "pl_mail auf GitHub ansehen", fr: "Voir pl_mail sur GitHub", pi: "See pl_mail on GitHub" },
+  "history.link": { en: "See the activity", de: "Aktivität ansehen", fr: "Voir l'activité", pi: "Read the ship's log" },
+  "history.title": { en: "Activity", de: "Aktivität", fr: "Activité", pi: "Ship's log" },
+  "history.lead": {
+    en: "What the application announced and ran into over the last month.",
+    de: "Was die Anwendung im letzten Monat gemeldet und erlebt hat.",
+    fr: "Ce que l'application a annoncé et rencontré depuis un mois.",
+    pi: "What the lookout saw over the last moon.",
+  },
+  "history.all": { en: "All", de: "Alle", fr: "Tout", pi: "All" },
+  "history.mail": { en: "Mail", de: "Mails", fr: "Courrier", pi: "Bottles" },
+  "history.app": { en: "Application", de: "Anwendung", fr: "Application", pi: "Ship" },
+  "history.today": { en: "Today", de: "Heute", fr: "Aujourd'hui", pi: "Today" },
+  "history.yesterday": { en: "Yesterday", de: "Gestern", fr: "Hier", pi: "Yesterday" },
+  "history.error": { en: "Check failed", de: "Prüfung fehlgeschlagen", fr: "Vérification impossible", pi: "Lookout blinded" },
+  "history.attempts": { en: "({n} attempts)", de: "({n} Versuche)", fr: "({n} essais)", pi: "({n} tries)" },
+  "history.restored": { en: "Back to normal", de: "Alles wieder in Ordnung", fr: "Retour à la normale", pi: "Calm seas again" },
+  "history.update": { en: "Application updated", de: "Anwendung aktualisiert", fr: "Application mise à jour", pi: "Ship refitted" },
+  "history.version": { en: "Version {version}", de: "Version {version}", fr: "Version {version}", pi: "Version {version}" },
+  "history.empty": { en: "Nothing here yet.", de: "Noch nichts vorhanden.", fr: "Rien pour l'instant.", pi: "An empty log, matey." },
+  "history.clear": { en: "Clear the history", de: "Verlauf löschen", fr: "Effacer l'historique", pi: "Burn the log" },
   "about.close": { en: "Close", de: "Schließen", fr: "Fermer", pi: "Close" },
 
   "unreachable.title": { en: "Server unreachable", de: "Server nicht erreichbar", fr: "Serveur injoignable", pi: "Server lost at sea" },
@@ -229,6 +249,9 @@ export function t(key: string, values: Record<string, string> = {}): string {
   const text = T[key]?.[current] ?? T[key]?.en ?? key;
   return Object.entries(values).reduce((acc, [k, v]) => acc.split(`{${k}}`).join(v), text);
 }
+
+/** The language dates and times are written in. */
+export const locale = () => document.documentElement.lang;
 
 /** Sets the language and rewrites every element marked with a data-i18n attribute. */
 export function applyLanguage(lang: Lang) {

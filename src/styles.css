@@ -99,6 +99,33 @@ button:disabled { opacity: .6; cursor: progress; }
 button.link { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 600; text-decoration: underline; }
 button.link:hover { filter: brightness(1.15); }
 
+.below-chip { margin: -8px 0 18px; text-align: center; font-size: 12.5px; }
+
+#history-list { margin-bottom: 22px; }
+.filters { display: flex; gap: 6px; justify-content: center; margin-bottom: 8px; }
+.filters button { padding: 5px 14px; border-radius: 999px; font-size: 12.5px; }
+.filters button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.empty { margin: 32px 0; text-align: center; color: var(--ink-soft); }
+.day { margin: 18px 0 8px; font-size: 12.5px; font-weight: 600; color: var(--ink-soft); }
+.day::first-letter { text-transform: uppercase; }
+.events { list-style: none; margin: 0; padding: 0; }
+.event { display: grid; grid-template-columns: 40px 9px minmax(0, 1fr); column-gap: 10px; position: relative; }
+.event-time { padding-top: 7px; font-size: 12.5px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.event-dot { width: 9px; height: 9px; margin-top: 11px; border-radius: 50%; background: var(--ink-soft); z-index: 1; }
+.event.error .event-dot { background: var(--danger); }
+.event.restored .event-dot { background: var(--ok); }
+/* The line that links an event to the next one of the day. */
+.event:not(:last-child)::before {
+  content: ""; position: absolute; left: 54px; top: 16px; bottom: -12px; width: 1px; background: var(--line);
+}
+.event-body {
+  display: flex; flex-direction: column; gap: 2px; padding: 6px 10px 10px; border: 0; border-radius: 8px;
+  background: none; text-align: left; line-height: 1.4; overflow-wrap: anywhere;
+}
+button.event-body:hover { background: var(--surface); }
+.event-title { font-weight: 600; }
+.event-detail { font-size: 12.5px; font-weight: 400; color: var(--ink-soft); }
+
 .notes { margin: 0 0 16px; }
 .notes h2 { font-size: 13px; margin: 0 0 6px; color: var(--ink-soft); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
 .notes pre {
