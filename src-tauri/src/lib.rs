@@ -17,6 +17,8 @@ mod links_tests;
 mod mailto;
 #[cfg(test)]
 mod mailto_tests;
+#[cfg(windows)]
+mod memory;
 mod push;
 mod startup;
 #[cfg(test)]
@@ -836,6 +838,8 @@ async fn open_mail_window(app: &AppHandle, path: Option<String>) -> Result<(), S
             show_window(app);
             return Ok(());
         }
+        #[cfg(windows)]
+        memory::keep_low(&w, false);
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
@@ -1076,10 +1080,7 @@ fn handle_menu(app: &AppHandle, id: &str) {
                 "act:print" => {
                     let _ = w.print();
                 }
-                "act:close" => {
-                    save_window_state(app);
-                    let _ = w.hide();
-                }
+                "act:close" => hide_mail(&w),
                 "act:reload" => {
                     let _ = w.reload();
                 }
@@ -1130,6 +1131,14 @@ fn save_window_state(app: &AppHandle) {
     if let Err(e) = app.save_window_state(window_state_flags()) {
         log::warn!("could not save the window state: {e}");
     }
+}
+
+/// Puts the mail window away in the tray.
+fn hide_mail(mail: &tauri::WebviewWindow) {
+    save_window_state(mail.app_handle());
+    let _ = mail.hide();
+    #[cfg(windows)]
+    memory::keep_low(mail, true);
 }
 
 fn tray_menu(app: &AppHandle, ui: Lang) -> tauri::Result<Menu<tauri::Wry>> {
@@ -1277,9 +1286,8 @@ pub fn run() {
                 api.prevent_close();
                 if window.label() == "main" {
                     hide_main(window.app_handle());
-                } else {
-                    save_window_state(window.app_handle());
-                    let _ = window.hide();
+                } else if let Some(mail) = window.app_handle().get_webview_window("web") {
+                    hide_mail(&mail);
                 }
             }
             // A window shown again has a new taskbar button, without the unread badge.
