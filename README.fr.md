@@ -107,6 +107,7 @@ Emplacements des données :
   `.window-state.json`, `zoom.json`)
 - mot de passe : Gestionnaire d'identifiants, entrée `app-password.plmail-client`
 - session de la fenêtre mail : `%LOCALAPPDATA%\fr.gamso.plmailclient\webview-plmail`
+- activité : `%LOCALAPPDATA%\fr.gamso.plmailclient\history.json` (expéditeurs et objets, en clair)
 - journal : `%LOCALAPPDATA%\fr.gamso.plmailclient\logs\plmail-desktop.log` (*Aide → Ouvrir le
   dossier des journaux*)
 
