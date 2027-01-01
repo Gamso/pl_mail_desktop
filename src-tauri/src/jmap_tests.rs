@@ -12,7 +12,7 @@ use crate::jmap::{AccountCursor, Cause, Client, MailAccount, merge_cursors, prob
 type Answer = fn(&str, &str, &str, &str) -> (u16, String);
 
 /// A throwaway HTTP server: `answer(method, path, body, origin)` gives (status, JSON body).
-async fn serve(answer: Answer) -> String {
+pub(crate) async fn serve(answer: Answer) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let origin = base.clone();
@@ -114,7 +114,7 @@ fn healthy(method: &str, path: &str, body: &str, origin: &str) -> (u16, String) 
     (200, json!({ "methodResponses": response }).to_string())
 }
 
-fn client(base: &str) -> Client {
+pub(crate) fn client(base: &str) -> Client {
     Client::new(base, "plmail_token", false, Lang::En).unwrap()
 }
 
@@ -126,7 +126,7 @@ fn cursor() -> AccountCursor {
 }
 
 /// A cursor that already went through its first check.
-fn known_cursor() -> AccountCursor {
+pub(crate) fn known_cursor() -> AccountCursor {
     AccountCursor {
         state: Some("s1".into()),
         inbox_id: Some("inbox1".into()),

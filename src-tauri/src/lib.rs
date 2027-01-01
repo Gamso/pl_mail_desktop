@@ -20,6 +20,9 @@ mod mailto_tests;
 #[cfg(windows)]
 mod memory;
 mod push;
+mod scopes;
+#[cfg(test)]
+mod scopes_tests;
 mod startup;
 #[cfg(test)]
 mod startup_tests;

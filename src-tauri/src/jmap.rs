@@ -1,8 +1,9 @@
 use serde_json::{Value, json};
 
 use crate::i18n::{Lang, fill, tr};
+use crate::scopes::Extensions;
 
-const USING: [&str; 2] = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"];
+pub(crate) const MAIL_USING: [&str; 2] = ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"];
 const MAIL_CAP: &str = "urn:ietf:params:jmap:mail";
 
 /// How many accounts one request asks about. Each takes two calls, and RFC 8620 suggests servers
@@ -10,7 +11,7 @@ const MAIL_CAP: &str = "urn:ietf:params:jmap:mail";
 const ACCOUNTS_PER_REQUEST: usize = 8;
 
 /// Why a request to the API failed.
-enum CallError {
+pub(crate) enum CallError {
     /// The server cannot be reached or refuses the app password: asking about another account
     /// would fail the same way.
     Everywhere(String),
@@ -39,6 +40,8 @@ pub struct Client {
     lang: Lang,
     /// The `sessionState` of the last answer: it moves when the accounts change.
     session_state: std::sync::Mutex<Option<String>>,
+    /// What the last session read says about notifications.
+    extensions: std::sync::Mutex<Extensions>,
 }
 
 pub struct Session {
@@ -203,7 +206,7 @@ pub fn is_unauthorized(lang: Lang, error: &str) -> bool {
 }
 
 /// `Email/get` asks for at most this many messages at once (servers cap `maxObjectsInGet`).
-const GET_CHUNK: usize = 50;
+pub(crate) const GET_CHUNK: usize = 50;
 
 /// The answer to the call with this id, out of a JMAP response.
 fn answer<'a>(resp: &'a [Value], call_id: &str) -> Option<&'a Value> {
@@ -255,6 +258,7 @@ impl Client {
             token: token.to_string(),
             lang,
             session_state: std::sync::Mutex::default(),
+            extensions: std::sync::Mutex::default(),
         })
     }
 
@@ -308,6 +312,7 @@ impl Client {
                     .collect()
             })
             .unwrap_or_default();
+        *self.extensions.lock().unwrap() = Extensions::read(&body);
         Ok(Session {
             api_url,
             mail_accounts,
@@ -319,11 +324,20 @@ impl Client {
     }
 
     async fn call(&self, api_url: &str, calls: Vec<Value>) -> Result<Vec<Value>, CallError> {
+        self.call_using(api_url, &MAIL_USING, calls).await
+    }
+
+    pub(crate) async fn call_using(
+        &self,
+        api_url: &str,
+        using: &[&str],
+        calls: Vec<Value>,
+    ) -> Result<Vec<Value>, CallError> {
         let res = self
             .http
             .post(api_url)
             .bearer_auth(&self.token)
-            .json(&json!({ "using": USING, "methodCalls": calls }))
+            .json(&json!({ "using": using, "methodCalls": calls }))
             .send()
             .await
             .map_err(|e| {
@@ -353,6 +367,10 @@ impl Client {
             .as_array()
             .cloned()
             .unwrap_or_default())
+    }
+
+    pub(crate) fn extensions(&self) -> Extensions {
+        self.extensions.lock().unwrap().clone()
     }
 
     /// The `sessionState` the server gave with its last answer, if any. When it is not the one
@@ -433,7 +451,7 @@ impl Client {
         Ok(self.check_one(api_url, 0, cur, None).await?)
     }
 
-    /// Unread mail that landed in the Inbox since the last call. The Inbox's unread count is
+    /// Unread mail worth a notification that came in since the last call. The Inbox's unread count is
     /// read in the same request and kept in the cursor; when the request fails, the cursor keeps
     /// the count and the state it had. `answers` holds what the group's request already brought
     /// back about this account, the `index`th of its group.
@@ -510,7 +528,7 @@ impl Client {
                     vec![json!(["Email/get", {
                         "accountId": id,
                         "ids": ids,
-                        "properties": ["from", "subject", "keywords", "mailboxIds"]
+                        "properties": ["from", "subject", "keywords", "mailboxIds", "threadId"]
                     }, "g"])],
                 )
                 .await?;
@@ -524,17 +542,15 @@ impl Client {
         // Only now: a request that failed above leaves the state where it was, so the same
         // messages are asked about again at the next check instead of being lost.
         cur.state = Some(since);
-        let inbox = cur.inbox_id.as_deref();
+        list.retain(|m| {
+            m["keywords"].get("$seen").is_none() && m["keywords"].get("$draft").is_none()
+        });
+        let list = self
+            .worth_notifying(api_url, &id, cur.inbox_id.as_deref(), list)
+            .await;
         let (account_id, account_name) = (cur.account_id.clone(), cur.account_name.clone());
         Ok(list
             .iter()
-            .filter(|m| {
-                m["keywords"].get("$seen").is_none() && m["keywords"].get("$draft").is_none()
-            })
-            .filter(|m| match inbox {
-                Some(i) => m["mailboxIds"].get(i).is_some(),
-                None => true,
-            })
             .map(|m| {
                 let from = &m["from"][0];
                 let name = from["name"].as_str().filter(|n| !n.is_empty());
