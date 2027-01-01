@@ -21,6 +21,7 @@ mod push;
 mod startup;
 #[cfg(test)]
 mod startup_tests;
+mod store;
 mod updates;
 #[cfg(test)]
 mod updates_tests;
@@ -45,8 +46,6 @@ use jmap::{AccountCursor, Client};
 
 /// Working name of the client, shown in titles, the About page and the tray.
 const APP_NAME: &str = "plMail Desktop";
-const KEYRING_SERVICE: &str = "plmail-client";
-const KEYRING_USER: &str = "app-password";
 const MIN_INTERVAL: u64 = 15;
 
 /// Injected in every frame of the mail window, the mail body's included.
@@ -137,10 +136,7 @@ fn settings_path(app: &AppHandle) -> PathBuf {
 }
 
 fn read_settings(app: &AppHandle) -> Settings {
-    std::fs::read_to_string(settings_path(app))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    store::read_json(&settings_path(app)).unwrap_or_default()
 }
 
 /// The settings, from memory after the first read: they are asked for at every menu action,
@@ -154,19 +150,24 @@ fn load_settings(app: &AppHandle) -> Settings {
         .clone()
 }
 
-/// The app password, from memory after the first look in the Windows credential store.
+/// The app password, from memory after the first look in the Windows credential store. An error
+/// when the store cannot be read, which is not remembered: the next call looks again.
+fn stored_password(app: &AppHandle) -> keyring::Result<Option<String>> {
+    let shared = app.state::<Shared>();
+    let mut known = shared.password.lock().unwrap();
+    if let Some(password) = known.as_ref() {
+        return Ok(password.clone());
+    }
+    let password = store::read_password()?;
+    *known = Some(password.clone());
+    Ok(password)
+}
+
 fn password(app: &AppHandle) -> Option<String> {
-    app.state::<Shared>()
-        .password
-        .lock()
-        .unwrap()
-        .get_or_insert_with(|| {
-            keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
-                .ok()?
-                .get_password()
-                .ok()
-        })
-        .clone()
+    stored_password(app)
+        .inspect_err(|e| log::warn!("could not read the app password: {e}"))
+        .ok()
+        .flatten()
 }
 
 fn lang(app: &AppHandle) -> Lang {
@@ -602,7 +603,14 @@ async fn save_settings(
 
     let token = match app_password.filter(|p| !p.is_empty()) {
         Some(p) => p,
-        None => password(&app).ok_or_else(|| tr(ui, "err.need_password").to_string())?,
+        None => {
+            let saved = password(&app).ok_or_else(|| tr(ui, "err.need_password").to_string())?;
+            // Another server must not receive a password that was not made for it.
+            if !store::same_server(&load_settings(&app).server_url, &settings.server_url) {
+                return Err(tr(ui, "err.other_server").to_string());
+            }
+            saved
+        }
     };
     let client = Client::new(
         &settings.server_url,
@@ -612,15 +620,10 @@ async fn save_settings(
     )?;
     client.session().await?;
 
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
-        .and_then(|e| e.set_password(&token))
+    store::save_password(&token)
         .map_err(|e| fill(tr(ui, "err.save_password"), &[("e", &e.to_string())]))?;
-    let path = settings_path(&app);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&path, serde_json::to_string_pretty(&settings).unwrap())
-        .map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+    store::write_whole(&settings_path(&app), &text).map_err(|e| e.to_string())?;
     {
         let shared = app.state::<Shared>();
         *shared.settings.lock().unwrap() = Some(settings.clone());
@@ -1133,6 +1136,42 @@ fn close_dialog(app: AppHandle) {
     hide_main(&app);
 }
 
+/// What a launch does once the application is configured.
+fn start(app: &AppHandle) {
+    restart_poller(app);
+    let args: Vec<String> = std::env::args().collect();
+    // Started by a `mailto:` link: open the composer. Otherwise show the mail, except at logon
+    // when the user prefers the tray only.
+    if let Some(path) = mailto::from_args(&args) {
+        open_mail_at(app, Some(path));
+    } else if startup::opens_window(&args, load_settings(app).start_in_tray) {
+        if startup::at_logon(&args) {
+            open_mail_after_logon(app);
+        } else {
+            open_mail(app);
+        }
+    }
+}
+
+/// The credential store may not be ready right at logon. Keep trying for a minute instead of
+/// taking the application for one that was never set up.
+fn start_when_readable(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..12 {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            if stored_password(&app).is_ok() {
+                break;
+            }
+        }
+        if configured(&app) {
+            start(&app);
+        } else {
+            show_view(&app, "settings", "");
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1254,19 +1293,9 @@ pub fn run() {
             }
 
             if configured(&handle) {
-                restart_poller(&handle);
-                let args: Vec<String> = std::env::args().collect();
-                // Started by a `mailto:` link: open the composer. Otherwise show the mail, except
-                // at logon when the user prefers the tray only.
-                if let Some(path) = mailto::from_args(&args) {
-                    open_mail_at(&handle, Some(path));
-                } else if startup::opens_window(&args, load_settings(&handle).start_in_tray) {
-                    if startup::at_logon(&args) {
-                        open_mail_after_logon(&handle);
-                    } else {
-                        open_mail(&handle);
-                    }
-                }
+                start(&handle);
+            } else if stored_password(&handle).is_err() {
+                start_when_readable(&handle);
             } else {
                 show_view(&handle, "settings", "");
             }
