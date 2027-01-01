@@ -45,7 +45,7 @@ fn a_mailto_link_opens_a_composer() {
     let server = url("https://mail.example.com");
     assert_eq!(
         classify(&server, &url("mailto:alice@example.com")),
-        LinkAction::Compose("/compose/new?to=alice%40example.com".to_string())
+        LinkAction::Compose(crate::mailto::compose_path("mailto:alice@example.com").unwrap())
     );
 }
 
@@ -191,7 +191,7 @@ mod navigation {
     fn mailto_opens_the_composer() {
         assert!(matches!(
             navigation(&url(SERVER), &url("mailto:bob@example.com"), false),
-            Navigation::Compose(path) if path.starts_with("/compose/new?to=bob")
+            Navigation::Compose(path) if path.ends_with("&to=bob%40example%2Ecom")
         ));
     }
 }

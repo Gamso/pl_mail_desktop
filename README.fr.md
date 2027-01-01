@@ -60,8 +60,8 @@ Windows, icône dans la barre système.
 - **Liens `mailto:`** (optionnel) : une fois activé dans les paramètres, l'application est proposée
   à Windows comme application de messagerie. Choisissez-la une fois dans *Paramètres → Applications
   → Applications par défaut* : un clic sur un lien `mailto:` n'importe où ouvre alors un nouveau
-  message dans pl_mail. pl_mail ne lit pour l'instant que le destinataire (`/compose/new?to=…`) ;
-  l'objet et le corps sont transmis et serviront dès que le serveur les lira.
+  message dans pl_mail, avec ses destinataires, son objet et son texte. Un pl_mail plus ancien, qui
+  ne lit pas encore `/compose/new?mailto=…`, ne remplit que le premier destinataire.
 
 ## Prérequis
 
@@ -158,7 +158,6 @@ et l'entrée du Gestionnaire d'identifiants.
 
 - Windows uniquement.
 - Pas de mode hors ligne : la fenêtre mail est l'interface web.
-- Un lien `mailto:` ne remplit que le destinataire : pl_mail ne lit pas encore l'objet, le corps, Cc ni Cci.
 - Si le serveur devient injoignable alors que la fenêtre mail est déjà ouverte, c'est la page
   d'erreur du navigateur qui s'affiche.
 - Dans la barre système, détection des nouveaux mails par interrogation : jusqu'à une minute de délai (la fréquence de vérification).
