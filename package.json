@@ -17,10 +17,10 @@
     "@tauri-apps/plugin-opener": "^2"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.12",
     "@tauri-apps/cli": "^2",
-    "typescript": "~7.0.2",
-    "vite": "^8.4.1"
+    "typescript": "~7.1.2",
+    "vite": "^8.4.6"
   },
   "description": "Windows desktop client for pl_mail",
   "repository": {
