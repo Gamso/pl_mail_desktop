@@ -373,8 +373,8 @@ fn notify_mails(app: &AppHandle, mails: &[jmap::NewMail]) {
 /// The longest wait between two checks while the server refuses the app password.
 const MAX_BACKOFF: Duration = Duration::from_secs(30 * 60);
 
-/// One check of every account. New mail found before an error is still handed back, so it gets
-/// notified even when a later account fails.
+/// One check of every account. New mail found in the others is still handed back when one account
+/// fails, so it gets notified.
 async fn check_accounts(
     client: &Client,
     api_url: &mut String,
@@ -388,10 +388,13 @@ async fn check_accounts(
         *cursors = jmap::merge_cursors(std::mem::take(cursors), session.mail_accounts);
         *need_session = false;
     }
-    for cur in cursors.iter_mut() {
-        found.extend(client.new_mail(api_url, cur).await?);
+    let known = client.session_state();
+    let result = client.check_all(api_url, cursors, found).await;
+    // The session moved: an account was connected or removed in pl_mail since it was read.
+    if known.is_some() && client.session_state() != known {
+        *need_session = true;
     }
-    Ok(())
+    result
 }
 
 async fn run_poller(app: AppHandle) {
@@ -452,6 +455,10 @@ async fn run_poller(app: AppHandle) {
             }
             Err(e) => {
                 need_session = true;
+                // The accounts that did answer still count.
+                if cursors.iter().any(|c| c.state.is_some()) {
+                    badge::set(&app, cursors.iter().map(|c| c.unread).sum());
+                }
                 if jmap::is_unauthorized(ui, &e) {
                     // Asking again every minute will not bring the password back: say it once,
                     // then ask less and less often until the settings are saved again.
