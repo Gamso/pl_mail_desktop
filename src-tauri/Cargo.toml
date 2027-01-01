@@ -45,7 +45,7 @@ log = "0.4"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "macros"] }
 
 [target.'cfg(windows)'.dependencies]
-tauri-winrt-notification = "0.8"
+tauri-winrt-notification = "0.9"
 winreg = "0.56"
 webview2-com = "0.39"
 windows-core = "0.62"
