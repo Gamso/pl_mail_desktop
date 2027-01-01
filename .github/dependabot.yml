@@ -15,6 +15,10 @@ updates:
     groups:
       cargo-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # Its types are passed to webview2-com, so it has to stay on the version webview2-com uses:
+      # raise it by hand, together with webview2-com.
+      - dependency-name: windows-core
   - package-ecosystem: github-actions
     directory: /
     schedule:
