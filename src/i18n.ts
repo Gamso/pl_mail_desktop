@@ -201,6 +201,13 @@ const T: Record<string, Entry> = {
     fr: "Si vous l'avez signé vous-même, acceptez-le dans les options avancées.",
     pi: "If ye forged it yerself, trust it in the advanced settings.",
   },
+  "unreachable.next": {
+    en: "Next attempt in {seconds} s. Your mail will open by itself.",
+    de: "Nächster Versuch in {seconds} s. Deine Mails öffnen sich von selbst.",
+    fr: "Nouvel essai dans {seconds} s. Le courrier s'ouvrira tout seul.",
+    pi: "Another try in {seconds} s. Yer bottles will open by themselves.",
+  },
+  "unreachable.trying": { en: "Trying to connect…", de: "Verbindungsversuch…", fr: "Tentative de connexion…", pi: "Hailin' the ship…" },
   "unreachable.retry": { en: "Try again", de: "Erneut versuchen", fr: "Réessayer", pi: "Try again" },
   "unreachable.settings": { en: "Edit settings", de: "Einstellungen ändern", fr: "Modifier les paramètres", pi: "Edit settings" },
 };

@@ -768,6 +768,23 @@ fn retry_open(app: AppHandle) {
     open_mail(&app);
 }
 
+/// Does the server answer again? Asked now and then by the "server unreachable" page, which opens
+/// the mail as soon as it does. `false` once the page is out of sight: nobody is waiting any more,
+/// and the mail window must not pop up on its own.
+#[tauri::command]
+async fn server_is_back(app: AppHandle) -> Result<bool, String> {
+    let waiting = app
+        .get_webview_window("main")
+        .is_some_and(|w| w.is_visible().unwrap_or(false));
+    if !waiting {
+        return Ok(false);
+    }
+    let settings = load_settings(&app);
+    let ui = Lang::resolve(&settings.language);
+    jmap::probe(&settings.server_url, settings.accept_invalid_certs, ui).await?;
+    Ok(true)
+}
+
 /// Carries out what `links::classify` decided for a link that asked for a window of its own.
 fn follow_link(app: &AppHandle, server: &tauri::Url, target: &tauri::Url) {
     match links::classify(server, target) {
@@ -1312,6 +1329,7 @@ pub fn run() {
             check_now,
             send_test_notification,
             retry_open,
+            server_is_back,
             updates::get_update_info,
             updates::install_update,
             updates::skip_update,
