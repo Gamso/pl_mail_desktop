@@ -28,8 +28,9 @@ Windows, icône dans la barre système.
   barre système, pour que le nombre reste visible quand la fenêtre y est rangée (il figure aussi dans
   l'infobulle de l'icône de la barre système).
 - **La fenêtre mail retient** sa taille, sa position, son état agrandi et son zoom.
-- **Icône dans la barre système** : clic gauche pour ouvrir le mail, clic droit pour le menu
-  (ouvrir, paramètres, quitter). Fermer une fenêtre ne quitte pas l'application.
+- **Icône dans la barre système** : clic gauche pour ouvrir le mail, clic droit pour le menu :
+  ouvrir, nouveau message, relever le courrier, suspendre les notifications une heure (la pastille
+  continue de compter), paramètres, quitter. Fermer une fenêtre ne quitte pas l'application.
 - **Barre de menus avec Alt** : un appui seul sur `Alt` affiche ou masque la barre, comme dans
   Thunderbird. Elle se referme après chaque choix.
   - *Fichier* : nouveau message, synchroniser maintenant, imprimer, fermer la fenêtre,

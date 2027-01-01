@@ -27,6 +27,7 @@ mod startup;
 #[cfg(test)]
 mod startup_tests;
 mod store;
+mod tray;
 mod updates;
 #[cfg(test)]
 mod updates_tests;
@@ -131,6 +132,8 @@ struct Shared {
     push: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     check_now: Arc<Notify>,
     pending_view: std::sync::Mutex<Option<ViewRequest>>,
+    /// Set from the tray: new mail stays quiet for a while.
+    pause: std::sync::Mutex<tray::Pause>,
     pending_update: std::sync::Mutex<updates::Pending>,
     /// Held while the mail window is being opened, so two requests cannot both build it.
     opening: Mutex<()>,
@@ -379,6 +382,10 @@ fn notify(app: &AppHandle, title: &str, body: &str, target: Option<String>) {
 /// Notifies the mail one check found, all accounts together: past three messages, a single
 /// toast stands for all of them.
 fn notify_mails(app: &AppHandle, mails: &[jmap::NewMail]) {
+    // The badge still counts them.
+    if tray::paused(app) {
+        return;
+    }
     let ui = lang(app);
     if mails.len() > 3 {
         let text = fill(tr(ui, "toast.many"), &[("n", &mails.len().to_string())]);
@@ -698,7 +705,7 @@ async fn save_settings(
     if let Some(w) = app.get_webview_window("web") {
         let _ = w.destroy();
     }
-    refresh_tray_menu(&app);
+    tray::refresh(&app);
     restart_poller(&app);
     hide_main(&app);
     open_mail(&app);
@@ -1200,25 +1207,6 @@ fn hide_mail(mail: &tauri::WebviewWindow) {
     memory::keep_low(mail, true);
 }
 
-fn tray_menu(app: &AppHandle, ui: Lang) -> tauri::Result<Menu<tauri::Wry>> {
-    let item = |id: &str, key: &str| MenuItem::with_id(app, id, tr(ui, key), true, None::<&str>);
-    Menu::with_items(
-        app,
-        &[
-            &item("open", "tray.open")?,
-            &item("prefs", "tray.settings")?,
-            &item("quit", "tray.quit")?,
-        ],
-    )
-}
-
-/// The tray menu is built once, so a language change has to swap it.
-fn refresh_tray_menu(app: &AppHandle) {
-    if let (Some(tray), Ok(menu)) = (app.tray_by_id("main"), tray_menu(app, lang(app))) {
-        let _ = tray.set_menu(Some(menu));
-    }
-}
-
 /// Opens one of pl_mail's own pages (its settings, its admin panel) in the mail window.
 fn open_web_page(app: &AppHandle, path: &str) {
     let (app, path) = (app.clone(), path.to_string());
@@ -1243,6 +1231,7 @@ fn close_dialog(app: AppHandle) {
 /// What a launch does once the application is configured.
 fn start(app: &AppHandle) {
     restart_poller(app);
+    tray::refresh(app);
     let args: Vec<String> = std::env::args().collect();
     // Started by a `mailto:` link: open the composer. Otherwise show the mail, except at logon
     // when the user prefers the tray only.
@@ -1359,19 +1348,14 @@ pub fn run() {
         })
         .setup(|app| {
             let handle = app.handle().clone();
-            let menu = tray_menu(&handle, lang(&handle))?;
+            let menu = tray::menu(&handle, lang(&handle))?;
 
             TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip(APP_NAME)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "open" => show_main(app),
-                    "prefs" => show_view(app, "settings", ""),
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
+                .on_menu_event(|app, event| tray::handle(app, event.id.as_ref()))
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
                         button: MouseButton::Left,
